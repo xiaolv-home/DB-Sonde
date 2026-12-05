@@ -1006,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "db-sonde"
-version = "0.52.7"
+version = "0.52.8"
 dependencies = [
  "base64 0.22.1",
  "bigdecimal",

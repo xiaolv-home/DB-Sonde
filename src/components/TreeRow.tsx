@@ -15,19 +15,19 @@ import {
 } from "lucide-react";
 import { useApp, type TreeNode } from "../store/appStore";
 import DatabaseLogo from "./DatabaseLogo";
-import { connectionAccent } from "../lib/databaseIdentity";
+import { connectionAccent, databaseBrand, type DatabaseBrand } from "../lib/databaseIdentity";
 import { useI18n } from "../hooks/useI18n";
 
-function NodeIcon({ node, expanded }: { node: TreeNode; expanded: boolean }) {
+function NodeIcon({ node, engine }: { node: TreeNode; engine?: DatabaseBrand }) {
   switch (node.kind) {
     case "connection":
-      return <DatabaseLogo connId={node.connId} />;
+      return engine ? <DatabaseLogo engine={engine} /> : null;
     case "database":
       return <Database size={15} />;
     case "schema":
       return <Layers size={15} />;
     case "folder":
-      return expanded ? <FolderOpen size={15} /> : <Folder size={15} />;
+      return node.expanded ? <FolderOpen size={15} /> : <Folder size={15} />;
     case "table":
       return <Table2 size={15} />;
     case "view":
@@ -59,13 +59,12 @@ export default function TreeRow({ nodeKey, depth, parentKey, onContext }: Props)
   const hidden = useApp((s) => s.hiddenKeys.includes(nodeKey));
   const showHidden = useApp((s) => s.showHidden);
   const connId = node?.connId;
-  const connected = useApp((s) => (connId ? !!s.meta[connId] : false));
+  const meta = useApp(s => connId ? s.meta[connId] : undefined);
+  const connected = !!meta;
   const connecting = useApp((s) => (connId ? !!s.connecting[connId] : false));
-  const connColor = useApp((s) =>
-    node?.kind === "connection"
-      ? (() => { const c = s.connections.find(c => c.id === node.connId); return c ? connectionAccent(c) : null; })()
-      : null,
-  );
+  const config = useApp(s => node?.kind === "connection" ? s.connections.find(c => c.id === connId) : undefined);
+  const connColor = config && connectionAccent(config);
+  const engine = config && databaseBrand(config, meta?.serverVersion);
 
   if (!node) return null;
   if (hidden && !showHidden) return null; // hidden nodes collapse away
@@ -147,11 +146,11 @@ export default function TreeRow({ nodeKey, depth, parentKey, onContext }: Props)
           <span className={`dot ${connected ? "on" : ""} ${connecting ? "connecting breathe-glow" : ""}`} />
         ) : null}
 
-        <span className="nicon" style={isConn && connColor ? { color: connColor } : undefined}>
+        <span className="nicon">
           {connecting && isConn ? (
             <Loader2 size={14} className="spin" />
           ) : (
-            <NodeIcon node={node} expanded={node.expanded} />
+            <NodeIcon node={node} engine={engine} />
           )}
         </span>
 

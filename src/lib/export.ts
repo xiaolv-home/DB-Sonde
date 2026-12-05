@@ -2,7 +2,7 @@ import type { QueryResult } from "../types";
 import { api } from "./api";
 import { inTauri } from "./mockBackend";
 
-export type ExportFormat = "csv" | "json";
+export type ExportFormat = "csv" | "json" | "xlsx";
 
 function csvCell(value: unknown): string {
   if (value === null || value === undefined) return "";
@@ -37,6 +37,25 @@ export async function exportResultFile(
   format: ExportFormat,
   baseName = "query-result",
 ): Promise<string | undefined> {
+  if (format === "xlsx") {
+    const { buildQueryResultXlsxBytes, bytesToBase64 } = await import("./xlsx");
+    const bytes = await buildQueryResultXlsxBytes(baseName, result);
+    if (inTauri) {
+      return api.saveExport(baseName, "xlsx", bytesToBase64(bytes));
+    }
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const blob = new Blob([copy], {
+      type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `${baseName}.xlsx`;
+    anchor.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    return undefined;
+  }
   const content = serializeResult(result, format);
   if (inTauri) {
     const payload = format === "csv" ? `\uFEFF${content}` : content;
@@ -53,34 +72,4 @@ export async function exportResultFile(
   anchor.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
   return undefined;
-}
-
-/** 表「数据」页一次最多导出多少行。再多的话内存和文件都扛不住(后端单个导出文件上限 100 MB),
- *  该让人先加筛选条件。 */
-export const TABLE_EXPORT_MAX_ROWS = 500_000;
-
-export type TableExportOutcome =
-  | { kind: "empty" }
-  | { kind: "tooMany"; count: number }
-  | { kind: "saved"; count: number; path?: string };
-
-/** 按表「数据」页当前的筛选和排序导出**全部**匹配的行,不只是已经加载的那一页。
- *  先数一遍:超上限就不去取数据,免得白拉几十万行再拒绝。
- *  取的时候多要一行 —— 数完到取之间表可能又进了数据,超了照样拒,不悄悄截断。 */
-export async function exportTableData(opts: {
-  countSql: string;
-  dataSql: (limit: number) => string;
-  run: (sql: string, maxRows: number) => Promise<QueryResult>;
-  save: (result: QueryResult) => Promise<string | undefined>;
-  max?: number;
-}): Promise<TableExportOutcome> {
-  const max = opts.max ?? TABLE_EXPORT_MAX_ROWS;
-  const counted = await opts.run(opts.countSql, 1);
-  const count = Number(counted.rows?.[0]?.[0] ?? 0);
-  if (count > max) return { kind: "tooMany", count };
-  if (count === 0) return { kind: "empty" };
-  const result = await opts.run(opts.dataSql(max + 1), max + 1);
-  if (result.rows.length > max) return { kind: "tooMany", count: result.rows.length };
-  if (result.rows.length === 0) return { kind: "empty" };
-  return { kind: "saved", count: result.rows.length, path: await opts.save(result) };
 }

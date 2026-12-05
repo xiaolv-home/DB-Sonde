@@ -21,11 +21,7 @@ export function classify(v: Cell): { cls: string; text: string } {
   return { cls: "", text: String(v) };
 }
 
-/** Numeric column types are right-aligned; everything else (char/date) is left. */
-const NUMERIC_TYPE = /(^|[^a-z])(int|integer|bigint|smallint|tinyint|mediumint|decimal|numeric|number|dec|float|double|real|money|bit)([^a-z]|$)/i;
-export function isNumericType(typeName?: string): boolean {
-  return !!typeName && NUMERIC_TYPE.test(typeName);
-}
+export { isNumericType } from "../lib/columnTypes";
 
 /** Plain-text form of a cell for clipboard copy (NULL → empty, like DBeaver). */
 export function cellText(v: Cell): string {

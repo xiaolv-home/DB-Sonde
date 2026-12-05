@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
@@ -18,12 +19,12 @@ import { spawnSync } from 'node:child_process';
 /* 时区必须在进程启动前定好 —— 进程跑起来之后再改 process.env.TZ,各平台行为不一样。
    所以不是东八区就把自己按东八区重开一遍。凌晨那个窗口正是靠它才测得到。 */
 if (process.env.TZ !== 'Asia/Shanghai') {
-  const again = spawnSync(process.execPath, [new URL(import.meta.url).pathname],
+  const again = spawnSync(process.execPath, [fileURLToPath(import.meta.url)],
     { env: { ...process.env, TZ: 'Asia/Shanghai' }, stdio: 'inherit' });
   process.exit(again.status ?? 1);
 }
 
-const root = resolve(new URL('..', import.meta.url).pathname);
+const root = fileURLToPath(new URL('..', import.meta.url));
 let passed = 0;
 const ok = (name) => { passed++; console.log(`  ✓ ${name}`); };
 

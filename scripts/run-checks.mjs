@@ -18,8 +18,8 @@ const OPT_IN = new Set(['test:postgres', 'test:startup-webkit', 'test:hardening-
 const scripts = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).scripts;
 const tasks = [
   // 最慢的两个先开跑
-  { name: 'tsc', cmd: 'npx', args: ['tsc', '--noEmit'] },
-  { name: 'lint', cmd: 'npx', args: ['eslint', '.'] },
+  { name: 'tsc', cmd: process.execPath, args: ['node_modules/typescript/bin/tsc', '--noEmit'] },
+  { name: 'lint', cmd: process.execPath, args: ['node_modules/eslint/bin/eslint.js', '.'] },
   ...Object.entries(scripts)
     .filter(([key]) => key.startsWith('test:') && !OPT_IN.has(key))
     .map(([key, line]) => {

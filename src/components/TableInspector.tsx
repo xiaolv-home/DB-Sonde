@@ -2,12 +2,13 @@ import { useWorkspaceReady } from "./WorkspaceOpening";
 import { useGlassPill } from "../hooks/useGlassPill";
 import { explainMetadataFailure } from "../lib/metadataFailure";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Braces,
   Columns3,
   Database,
   Download,
+  FileSpreadsheet,
   Filter,
   Info,
   KeyRound,
@@ -32,8 +33,9 @@ import {
 } from "../lib/sql";
 import { buildCellRequest, rowKeyOf } from "../lib/tableEditing";
 import { useConfirm } from "./useConfirm";
-import { exportResultFile, exportTableData, TABLE_EXPORT_MAX_ROWS } from "../lib/export";
-import { useApp, type TableTab } from "../store/appStore";
+import { exportResultFile } from "../lib/export";
+import { exportTableData, TABLE_EXPORT_MAX_ROWS, type TableExportSelection } from "../lib/tableExport";
+import { useApp, type TableTab, type Toast } from "../store/appStore";
 import type {
   Cell,
   ColumnInfo,
@@ -48,6 +50,8 @@ import ResultGrid, { type FilterOp, type GridSort } from "./ResultGrid";
 import { useStructureEditor } from "./StructureEditing";
 import { ColumnsPanel, DdlPanel, formatBytes, IndexesPanel, preloadDdlCode, PropertiesPanel } from "./TableMetadataPanels";
 import { useI18n } from "../hooks/useI18n";
+
+const TableExportDialog = lazy(() => import("./TableExportDialog"));
 
 type Section = "properties" | "columns" | "indexes" | "ddl" | "data";
 
@@ -87,6 +91,7 @@ function DataPanel({ tab, kind, columns, editable, editHint, reloadKey, onDirtyC
   const [error, setError] = useState<string>();
   const [dirty, setDirty] = useState(false);
   const { askConfirm, confirmDialog } = useConfirm();
+  const [exportOpen, setExportOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
   const rowsRef = useRef<Cell[][]>([]);
   const reqRef = useRef(0);
@@ -331,32 +336,36 @@ function DataPanel({ tab, kind, columns, editable, editHint, reloadKey, onDirtyC
     });
   };
 
-  /** 导出当前筛选、排序下的全部行(从数据库重新取,不是只导已加载的这一页)。 */
-  const exportCsv = async () => {
-    if (exporting) return;
-    if (dirty && !(await askConfirm(t("data.exportDirty"), t("query.exportCsv")))) return;
+  async function exportFile(format: "csv" | "xlsx", selection: TableExportSelection): Promise<Toast> {
     setExporting(true);
-    const toast = useApp.getState().showToast;
     try {
       const outcome = await exportTableData({
-        countSql: buildCountQuery(kind, tab.database, tab.schema, tab.table, whereApplied),
-        dataSql: (limit) => buildDataQuery(kind, tab.database, tab.schema, tab.table, {
-          where: whereApplied, orderBy, stableBy: primaryKey, limit, offset: 0,
-        }),
+        kind, database: tab.database, schema: tab.schema, table: tab.table,
+        orderBy, stableBy: primaryKey, selection,
         run: (sql, maxRows) => api.runQuery(tab.connId, tab.database, sql, maxRows),
-        save: (result) => exportResultFile(result, "csv", whereApplied ? `${tab.table}-筛选` : tab.table),
+        save: result => exportResultFile(result, format, selection.where ? `${tab.table}-筛选` : tab.table),
       });
-      if (outcome.kind === "empty") toast({ kind: "info", text: t("data.exportEmpty") });
-      else if (outcome.kind === "tooMany") toast({ kind: "warn", text: t("data.exportTooMany", { count: outcome.count.toLocaleString(), max: TABLE_EXPORT_MAX_ROWS.toLocaleString() }) });
-      else toast({ kind: "success", text: outcome.path
+      if (outcome.kind === "empty") return { kind: "info", text: t("data.exportEmpty") };
+      if (outcome.kind === "tooMany") return { kind: "warn", text: t("data.exportTooMany", {
+        count: outcome.count.toLocaleString(), max: TABLE_EXPORT_MAX_ROWS.toLocaleString(),
+      }) };
+      return { kind: "success", text: outcome.path
         ? t("data.exported", { count: outcome.count.toLocaleString(), path: outcome.path })
-        : t("query.downloadStarted", { format: "CSV" }) });
+        : t("query.downloadStarted", { format: format === "csv" ? "CSV" : "Excel" }) };
     } catch (error) {
-      toast({ kind: "error", text: String(error) });
+      return { kind: "error", text: String(error) };
     } finally {
       setExporting(false);
     }
-  };
+  }
+
+  async function startExport(format: "csv" | "xlsx") {
+    if (exporting) return;
+    const title = t(format === "csv" ? "query.exportCsv" : "query.exportXlsx");
+    if (dirty && !(await askConfirm(t("data.exportDirty"), title))) return;
+    if (format === "xlsx") setExportOpen(true);
+    else useApp.getState().showToast(await exportFile(format, { where: whereApplied }));
+  }
 
   return (
     <div className="data-panel">
@@ -394,8 +403,11 @@ function DataPanel({ tab, kind, columns, editable, editHint, reloadKey, onDirtyC
         <span className="muted data-rowcount">
           {t("query.rowCount", { count: `${rows.length.toLocaleString()}${hasMore ? "+" : ""}` })}
         </span>
-        <button className="btn ghost sm data-export" onClick={() => void exportCsv()} disabled={exporting || cols.length === 0} title={t("data.exportHint")}>
+        <button className="btn ghost sm data-export" onClick={() => void startExport("csv")} disabled={exporting || cols.length === 0} title={t("data.exportHint")}>
           {exporting ? <Loader2 size={13} className="spin" /> : <Download size={13} />} {t("query.exportCsv")}
+        </button>
+        <button className="btn ghost sm data-export" onClick={() => void startExport("xlsx")} disabled={exporting || cols.length === 0} title={t("export.options")}>
+          {exporting ? <Loader2 size={13} className="spin" /> : <FileSpreadsheet size={13} />} {t("query.exportXlsx")}
         </button>
       </div>
 
@@ -443,6 +455,20 @@ function DataPanel({ tab, kind, columns, editable, editHint, reloadKey, onDirtyC
       </div>
 
       {confirmDialog}
+      {exportOpen && (
+        <Suspense fallback={null}>
+          <TableExportDialog
+            table={tab.table} kind={kind} initialWhere={whereApplied} busy={exporting}
+            columns={cols.map(c => ({ ...c, comment: typeof columnComments[c.name] === "string" ? columnComments[c.name] : undefined }))}
+            onClose={() => setExportOpen(false)}
+            onExport={async selection => {
+              const message = await exportFile("xlsx", selection);
+              if (message.kind !== "success") return message.text;
+              useApp.getState().showToast(message);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

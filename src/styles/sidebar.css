@@ -433,13 +433,10 @@
   color: var(--red);
 }
 
-.database-logo { width:18px; height:18px; object-fit:contain; flex:none; }
-/* 连接徽标:自绘的字母块,取代厂商 logo(商标不能随 MIT 再分发)。
-   深色底配深色字、浅色底配浅色字都读不清 —— 文字色用混合出来的深色,
-   保证任何 accent 上都有对比。 */
-.database-badge {
-  display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 5px; font-size: 9.5px; font-weight: 700; letter-spacing: -0.2px;
-  color: color-mix(in srgb, #0b1017 82%, currentColor);
-  font-family: var(--mono, ui-monospace, monospace); user-select: none;
+.database-logo {
+  display: block;
+  width: 19px;
+  height: 19px;
+  color: var(--engine-ink);
 }
+:root[data-theme="dark"] .database-logo { color: var(--engine-dark-ink); }

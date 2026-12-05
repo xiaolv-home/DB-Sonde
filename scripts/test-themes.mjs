@@ -101,7 +101,7 @@ assert.ok(!/\.toast \{[^}]*transform:\s*translateX/.test(read('src/styles/shell.
 
 // 拖动:一帧只处理一次、松手落在最后的位置、localStorage 不逐帧写
 const { perFrame } = await (async () => {
-  const code = read('src/hooks/useDrag.ts');
+  const code = read('src/hooks/useDrag.ts').replace(/\r\n/g, '\n');
   const at = code.indexOf('export function perFrame');
   const fn = code.slice(at, code.indexOf('\n}\n', at) + 3).replace('export function', 'function')
     .replace('<A extends unknown[]>', '').replace('(fn: (...args: A) => void)', '(fn)')

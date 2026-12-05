@@ -16,7 +16,7 @@ try {
     // The real store and API are shared by the component and the assertions.
     plugins: [{ name: 'startup-effects', setup(b) {
       b.onResolve({ filter: /.*/ }, args => {
-        if (!args.importer.endsWith('/components/QueryPanel.tsx')) return;
+        if (!args.importer.endsWith(join('components', 'QueryPanel.tsx'))) return;
         if (args.path === 'react') return { path: 'hooks', namespace: 'startup-fixture' };
         if (args.path === '../store/appStore') return { path: 'store', namespace: 'startup-fixture' };
         if (args.path.startsWith('.')) return { path: 'child', namespace: 'startup-fixture' };

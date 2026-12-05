@@ -1,0 +1,48 @@
+.table-export-dialog {
+  width: min(610px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+}
+.table-export-dialog::backdrop { background: var(--scrim); }
+.table-export-dialog form { display: flex; flex-direction: column; max-height: inherit; }
+.table-export-dialog .modal-head { gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+.table-export-dialog .modal-head > div { min-width: 0; }
+.table-export-dialog .modal-head code { display: block; margin-top: 3px; font-size: 12px; color: var(--text-3); }
+.table-export-dialog .modal-head .icon-btn { margin-left: auto; }
+.export-file-mark { box-sizing: content-box; flex: none; padding: 9px; color: var(--green); background: color-mix(in srgb, var(--green) 14%, var(--surface)); border-radius: 10px; }
+.table-export-dialog .modal-body { display: grid; gap: 18px; min-width: 0; min-height: 0; margin: 0; padding: 16px 20px; overflow: auto; border: 0; }
+.table-export-dialog .modal-foot { justify-content: flex-end; padding: 12px 20px; border-top: 1px solid var(--border); background: var(--header); }
+.export-section-head, .export-header-mode, .export-field-actions, .export-search, .export-current-filter { display: flex; align-items: center; gap: 8px; }
+.export-section-head { min-height: 30px; }
+.export-section-head h4, .export-header-mode strong { margin: 0; font-size: 14px; font-weight: 600; }
+.export-section-head > span { color: var(--text-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+.export-section-head > button, .export-field-actions { margin-left: auto; }
+.export-field-actions { gap: 2px; }
+.export-picker { margin-top: 5px; overflow: hidden; border: 1px solid var(--border-2); border-radius: var(--radius-sm); }
+.export-search { padding: 0 10px; background: var(--surface-2); color: var(--text-3); }
+.export-search:focus-within { box-shadow: inset 0 -2px var(--focus-ring); }
+.export-search input { flex: 1; min-width: 0; height: 34px; border: 0; outline: 0; font: inherit; color: var(--text); background: transparent; }
+.export-field-list { max-height: min(240px, 30vh); overflow-y: auto; overscroll-behavior: contain; }
+.export-field-list label { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: 10px; min-height: 32px; padding: 3px 10px; cursor: pointer; }
+.export-field-list label + label { border-top: 1px solid var(--grid-line); }
+.export-field-list label:hover, .export-field-list label:focus-within { background: var(--surface-2); }
+.table-export-dialog input[type="checkbox"] { margin: 0; accent-color: var(--accent); }
+.export-field-list label > span, .export-field-list > p, .export-note { font-size: 12px; color: var(--text-3); }
+.table-export-dialog code { font: 12px var(--mono); }
+.table-export-dialog code, .export-field-list label > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.export-field-list > p { padding: 0 10px; }
+.export-header-mode { justify-content: space-between; }
+.export-header-mode .select { width: auto; }
+.table-export-dialog .select, .table-export-dialog .input { min-width: 0; font-size: 13px; }
+.export-current-filter { margin: 4px 0; color: var(--text-2); font-size: 13px; }
+.export-current-filter code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.export-filter-row { display: grid; grid-template-columns: minmax(85px, 1.4fr) 108px minmax(64px, 1fr) 28px; gap: 6px; align-items: center; margin: 6px 0; }
+.export-filter-row button { grid-column: 4; }
+.export-note { margin: 4px 0 0; line-height: 1.5; }
+.export-feedback { margin: 0; color: var(--red); white-space: pre-wrap; overflow-wrap: anywhere; }
+@media (max-width: 480px) {
+  .export-filter-row { grid-template-columns: minmax(65px, 1fr) 90px minmax(50px, 1fr) 22px; gap: 3px; }
+}

@@ -116,6 +116,10 @@ const mockRows: Record<string, Cell[][]> = {
     [3, "Pulse Mouse", "Peripherals", 45],
     [4, "Aurora Dock", "Accessories", 129],
   ],
+  monthly_revenue: [
+    ["2026-01", 182340.5], ["2026-02", 175002.0], ["2026-03", 199120.75],
+    ["2026-04", 210433.2], ["2026-05", 205998.9], ["2026-06", 231884.6],
+  ],
   demo_sales: Array.from({ length: 520 }, (_, index) => {
     const id = index + 1;
     const date = utcDay(new Date(Date.UTC(2026, 0, 1 + index)));
@@ -133,38 +137,45 @@ function cmpCell(a: unknown, b: unknown): number {
   return compareText(String(a), String(b));
 }
 
-/** Build a row predicate from a single-condition WHERE clause (mirrors the
- *  browser's filter bar). Returns a pass-through matcher when there is none. */
+/** The demo supports comparisons joined by AND. Fail visibly on unsupported SQL. */
 function whereMatcher(cols: { name: string }[], sql: string): (r: unknown[]) => boolean {
-  const where = sql.match(
-    /WHERE\s+["`]?(\w+)["`]?\s*(=|<>|>=|<=|>|<|LIKE|IS NOT NULL|IS NULL)\s*('[^']*'|-?\d+(?:\.\d+)?)?/i,
-  );
-  if (!where) return () => true;
-  const ci = cols.findIndex((c) => c.name === where[1]);
-  if (ci < 0) return () => true;
-  const op = where[2].toUpperCase();
-  const raw = where[3];
-  const lit = raw == null ? null : raw.startsWith("'") ? raw.slice(1, -1) : Number(raw);
-  return (r: unknown[]) => {
-    const v = r[ci];
-    switch (op) {
-      case "IS NULL": return v == null;
-      case "IS NOT NULL": return v != null;
-      case "=": return String(v) === String(lit);
-      case "<>": return String(v) !== String(lit);
-      case ">": return cmpCell(v, lit) > 0;
-      case "<": return cmpCell(v, lit) < 0;
-      case ">=": return cmpCell(v, lit) >= 0;
-      case "<=": return cmpCell(v, lit) <= 0;
-      case "LIKE": return String(v).includes(String(lit ?? "").replace(/%/g, ""));
-      default: return true;
-    }
-  };
+  const clause = /\bWHERE\s+([\s\S]+?)(?:\nORDER BY|\nLIMIT|\nOFFSET|;?$)/i.exec(sql)?.[1]?.trim();
+  if (!clause) return () => true;
+  const atom = /\s*\(*\s*["`]?(\w+)["`]?\s*(IS NOT NULL|IS NULL|LIKE|<>|>=|<=|=|>|<)\s*('(?:''|[^'])*'|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)?\s*\)*\s*(?:(AND)\b|$)/iy;
+  const tests: ((r: unknown[]) => boolean)[] = [];
+  while (atom.lastIndex < clause.length) {
+    const m = atom.exec(clause);
+    if (!m) throw new Error("Demo supports simple column filters joined by AND");
+    const index = cols.findIndex(c => c.name === m[1]);
+    if (index < 0) throw new Error(`Unknown demo column: ${m[1]}`);
+    const op = m[2].toUpperCase();
+    const raw = m[3] ?? "";
+    const value = raw.startsWith("'") ? raw.slice(1, -1).replace(/''/g, "'") : Number(raw);
+    // Escape regex syntax first, then translate the two SQL LIKE wildcards.
+    const like = op === "LIKE" ? new RegExp("^" + String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/%/g, ".*").replace(/_/g, ".") + "$", "is") : undefined;
+    tests.push(row => {
+      const v = row[index];
+      if (op === "IS NULL") return v == null;
+      if (op === "IS NOT NULL") return v != null;
+      if (v == null) return false;
+      if (like) return like.test(String(v));
+      const order = cmpCell(v, value);
+      switch (op) {
+        case "=": return String(v) === String(value);
+        case "<>": return String(v) !== String(value);
+        case ">": return order > 0;
+        case "<": return order < 0;
+        case ">=": return order >= 0;
+        default: return order <= 0;
+      }
+    });
+  }
+  return row => tests.every(test => test(row));
 }
 
 /** Mock table query honoring ORDER BY / WHERE / LIMIT / OFFSET, so pagination,
  *  sorting and filtering behave like a real backend during UI dev. */
-function tableQuery(table: string, sql: string): QueryResult {
+function tableQuery(table: string, sql: string, projection: string): QueryResult {
   const cols = columns[table] ?? [];
   const colIndex = (name: string) => cols.findIndex((c) => c.name === name);
   const match = whereMatcher(cols, sql);
@@ -187,10 +198,17 @@ function tableQuery(table: string, sql: string): QueryResult {
   const offset = Number(sql.match(/OFFSET\s+(\d+)/i)?.[1] ?? 0);
   const limit = Number(sql.match(/(?:LIMIT|FETCH NEXT)\s+(\d+)/i)?.[1] ?? rows.length);
   const page = rows.slice(offset, offset + limit);
+  const projected = projection === "*" ? cols : projection.split(",").map(identifier => {
+    const name = identifier.trim().replace(/^["`]|["`]$/g, "");
+    const column = cols.find(c => c.name === name);
+    if (!column) throw new Error(`Unknown demo column: ${name}`);
+    return column;
+  });
+  const indices = projected.map(c => cols.indexOf(c));
 
   return {
-    columns: cols.map((c) => ({ name: c.name, typeName: c.dataType })),
-    rows: page,
+    columns: projected.map((c) => ({ name: c.name, typeName: c.dataType })),
+    rows: page.map(row => indices.map(i => row[i])),
     rowsAffected: null,
     truncated: false,
     elapsedMs: 2,
@@ -450,31 +468,8 @@ export const mockApi = {
       return { columns: [{ name: "n", typeName: "INTEGER" }], rows: [[n]], rowsAffected: null, truncated: false, elapsedMs: 1, message: null };
     }
 
-    if (/monthly_revenue/i.test(sql)) {
-      return {
-        columns: [
-          { name: "month", typeName: "TEXT" },
-          { name: "revenue", typeName: "REAL" },
-        ],
-        rows: [
-          ["2026-01", 182340.5],
-          ["2026-02", 175002.0],
-          ["2026-03", 199120.75],
-          ["2026-04", 210433.2],
-          ["2026-05", 205998.9],
-          ["2026-06", 231884.6],
-        ],
-        rowsAffected: null,
-        truncated: false,
-        elapsedMs: 2,
-        message: null,
-      };
-    }
-    for (const table of ["demo_customers", "demo_products", "demo_sales"]) {
-      if (new RegExp(`(?:FROM\\s+|FROM\\s+[\"\u0060])${table}`, "i").test(sql) && /SELECT\s+\*/i.test(sql)) {
-        return tableQuery(table, sql);
-      }
-    }
+    const simple = /^\s*SELECT\s+(\*|["`\w]+(?:\s*,\s*["`\w]+)*)\s+FROM\s+["`]?(\w+)["`]?/i.exec(sql);
+    if (simple && Object.prototype.hasOwnProperty.call(mockRows, simple[2])) return tableQuery(simple[2], sql, simple[1]);
     return salesResult();
   },
   async runReadOnlyQuery(_c: string, sql: string, filters: DatasetQueryFilter[] = []): Promise<QueryResult> {

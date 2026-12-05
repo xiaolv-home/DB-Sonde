@@ -52,14 +52,16 @@ fn export_bytes(format: &str, content: String) -> AppResult<Vec<u8>> {
         "gif" => (&[b"GIF89a", b"GIF87a"], 0, "GIF"),
         // MP4 开头 4 个字节是 ftyp 盒子的长度,后面才是 "ftyp"
         "mp4" => (&[b"ftyp"], 4, "MP4"),
+        // XLSX 本质是 OOXML ZIP 包,头 4 字节必须是本地文件头魔数 PK\x03\x04
+        "xlsx" => (&[b"PK\x03\x04"], 0, "XLSX"),
         _ => return Ok(content.into_bytes()),
     };
     use base64::Engine;
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(content.trim())
-        .map_err(|_| AppError::msg("图片数据损坏,导出失败"))?;
+        .map_err(|_| AppError::msg("导出文件二进制数据损坏,导出失败"))?;
     if !magic.iter().any(|m| bytes.get(offset..).is_some_and(|rest| rest.starts_with(m))) {
-        return Err(AppError::msg(format!("图片数据不是 {kind},导出失败")));
+        return Err(AppError::msg(format!("导出文件格式校验未通过({kind}),导出失败")));
     }
     Ok(bytes)
 }
@@ -75,13 +77,14 @@ pub fn save_export(
     let extension = match format.as_str() {
         "csv" => "csv",
         "json" => "json",
+        "xlsx" => "xlsx",
         "svg" => "svg",
-        // 图片走 base64 文本传过来,这里解回二进制再写
+        // 图片/二进制走 base64 文本传过来,这里解回二进制再写
         "png" => "png",
         "gif" => "gif",
         "mp4" => "mp4",
         "html" => "html",
-        _ => return Err(AppError::msg("Only CSV, JSON, SVG, PNG, GIF, MP4 and HTML exports are supported.")),
+        _ => return Err(AppError::msg("Only CSV, JSON, XLSX, SVG, PNG, GIF, MP4 and HTML exports are supported.")),
     };
     if content.len() > MAX_EXPORT_BYTES {
         return Err(AppError::msg("The export exceeds the 100 MB safety limit."));

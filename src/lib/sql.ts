@@ -33,6 +33,7 @@ export function selectPreview(
 }
 
 export interface DataQueryOptions {
+  columns?: readonly string[];
   /** Raw WHERE condition (without the WHERE keyword), or empty for none. */
   where?: string;
   /** Ordered sort keys. Array order is SQL precedence (1, 2, 3...). */
@@ -90,7 +91,9 @@ export function buildDataQuery(
   table: string,
   opts: DataQueryOptions,
 ): string {
-  const parts = ["SELECT *", `FROM ${qualifiedTable(kind, database, schema, table)}`];
+  if (opts.columns?.length === 0) throw new Error("请至少选择一个导出字段");
+  const projection = opts.columns?.map((name) => quoteIdent(kind, name)).join(", ") ?? "*";
+  const parts = [`SELECT ${projection}`, `FROM ${qualifiedTable(kind, database, schema, table)}`];
   const where = assertWhere(opts.where, kind);
   if (where) parts.push(`WHERE ${where}`);
   const sorts = [...(opts.orderBy ?? [])];

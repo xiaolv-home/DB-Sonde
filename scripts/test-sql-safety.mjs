@@ -83,7 +83,7 @@ try {
     const p = join(d, n);
     return statSync(p).isDirectory() ? walk(p) : [p];
   });
-  const own = walk('src').filter((f) => /\.(ts|tsx)$/.test(f) && !f.endsWith('lib/sql.ts'));
+  const own = walk('src').filter((f) => /\.(ts|tsx)$/.test(f) && f !== join('src', 'lib', 'sql.ts'));
   const rolled = own.filter((f) => {
     const body = readFileSync(f, 'utf8');
     // 自己拿 replace 把单引号翻倍 = 又写了一份转义

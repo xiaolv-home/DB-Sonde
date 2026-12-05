@@ -93,6 +93,9 @@ try {
   assert.equal(databaseBrand({kind:'mysql'},'5.7.99 Doris version 3.0'),'doris');
   assert.equal(databaseBrand({kind:'postgres',brand:'PolarDB(PostgreSQL)'}),'polardb');
   assert.equal(databaseBrand({kind:'postgres'}),'postgres');
+  assert.equal(databaseBrand({kind:'mysql', brand:'MySQL'}, 'Apache Doris 3.0'), 'doris');
+  assert.equal(databaseBrand({kind:'mysql', brand:'Apache Doris'}, 'MariaDB compatible'), 'doris');
+  assert.equal(databaseBrand({kind:'oracle', color:'#ff0000'}), 'oracle');
   assert.equal(connectionAccent({id:'a',color:'#123456'}),'#123456');
   assert.notEqual(connectionAccent({id:'a'}),connectionAccent({id:'b'}));
   // ── 光标一动就重渲染整个工作区 ────────────────────────────────────────────
@@ -131,7 +134,7 @@ try {
   // 编辑器的配置不该因为「哪个函数处理回车」换了身份就重来
   {
     const source = readFileSync(resolve('src/components/SqlEditor.tsx'), 'utf8');
-    const deps = source.match(/\n\s*\[catalog[^\]]*\],\n\s*\);/);
+    const deps = source.match(/\n\s*\[catalog[^\]]*\],\r?\n\s*\);/);
     assert(deps, '没找到 extensions 的依赖数组');
     for (const cb of ['onRun', 'onSelectionChange', 'onChange', 'onAiInvoke']) {
       assert(!deps[0].includes(cb),
