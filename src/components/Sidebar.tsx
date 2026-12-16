@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import FilesPanel from "./SidebarFiles";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   Plus,
   Sparkles,
@@ -11,8 +12,6 @@ import {
   RefreshCw,
   Copy,
   TableProperties,
-  FileCode2,
-  Globe,
   Eye,
   EyeOff,
   Code2,
@@ -20,19 +19,19 @@ import {
   LayoutDashboard,
   X,
   Radar,
-  FolderOpen,
+  Upload,
 } from "lucide-react";
 import { useApp, type TreeNode, type WorkspaceTab } from "../store/appStore";
-import { api, type PyFile } from "../lib/api";
 import { useAi } from "../features/ai/aiStore";
 import { openEntity360 } from "../features/entity/Entity360";
 import DeleteObjectDialog from "./DeleteObjectDialog";
+
+const DataImportDialog = lazy(() => import("./DataImportDialog"));
+const QueryHistoryDialog = lazy(() => import("./QueryHistoryDialog"));
 import { useConfirm } from "./useConfirm";
-import TreeRow from "./TreeRow";
+import SidebarBody, { type Section } from "./SidebarBody";
 import { useI18n } from "../hooks/useI18n";
 import { useViewportFit } from "../hooks/useViewportFit";
-import { parseDashboardHtml } from "../features/dashboard/export/htmlImport";
-import { dashboardRepository } from "../features/dashboard/repository";
 
 interface MenuState {
   x: number;
@@ -48,7 +47,6 @@ interface MenuItem {
   sep?: boolean;
 }
 
-type Section = "conn" | "editor" | "files";
 const SECTION_KEY = "sonde.sidebarSection.v1";
 
 const tabIcon = (tab: WorkspaceTab) => {
@@ -100,229 +98,18 @@ function EditorList() {
   );
 }
 
-/** Files: saved SQL scripts + Python scripts (backed by the workspace dir). */
-function FilesPanel() {
-  const savedQueries = useApp((s) => s.savedQueries);
-  const [pyFiles, setPyFiles] = useState<PyFile[]>([]);
-  const [pyDir, setPyDir] = useState("");
-  const [boardFiles, setBoardFiles] = useState<PyFile[]>([]);
-  const refreshPy = () => api.pyListFiles().then(setPyFiles).catch(() => setPyFiles([]));
-  const refreshBoards = () => api.workspaceListFiles("html").then(setBoardFiles).catch(() => setBoardFiles([]));
-  useEffect(() => {
-    void refreshPy();
-    void refreshBoards();
-    api.pyWorkspaceDir().then(setPyDir).catch(() => {});
-  }, []);
-  /** 点导出的看板网页 → 从里面还原成新草稿并打开编辑(数据会重新查库)。 */
-  const openBoard = async (file: PyFile) => {
-    try {
-      const html = await api.pyReadFile(file.path);
-      const doc = parseDashboardHtml(html, file.name.replace(/\.html?$/i, ""));
-      if (!doc) throw new Error("这个 HTML 里没找到可还原的看板数据");
-      const saved = await dashboardRepository.save(doc);
-      useApp.getState().openDashboardTab(saved.id);
-      useApp.getState().showToast({ kind: "success", text: `已从「${file.name}」还原看板,可继续编辑` });
-    } catch (e) {
-      useApp.getState().showToast({ kind: "error", text: `打开失败:${String(e)}` });
-    }
-  };
-  const deleteBoard = async (path: string) => {
-    /* 删不掉要说话。原来是 .catch(() => {}) —— 紧接着 refresh 把文件又读回来,
-       用户看到的是"点了删除,它闪一下又回来了",没有任何解释。
-       这个文件里新建、打开都会弹错误提示,唯独删除不吭声。 */
-    try {
-      await api.pyDeleteFile(path);
-    } catch (e) {
-      useApp.getState().showToast({ kind: "error", text: `删除失败:${String(e)}` });
-    }
-    void refreshBoards();
-  };
-  const newPy = async () => {
-    try {
-      const f = await api.pyNewFile();
-      await refreshPy();
-      useApp.getState().openPythonTab({ name: f.name, path: f.path });
-    } catch (e) {
-      useApp.getState().showToast({ kind: "error", text: String(e) });
-    }
-  };
-  const deletePy = async (path: string) => {
-    try {
-      await api.pyDeleteFile(path);
-    } catch (e) {
-      useApp.getState().showToast({ kind: "error", text: `删除失败:${String(e)}` });
-    }
-    void refreshPy();
-  };
-  const [renaming, setRenaming] = useState<{ path: string; value: string } | null>(null);
-  const commitRename = async () => {
-    if (!renaming) return;
-    const { path, value } = renaming;
-    setRenaming(null);
-    const old = pyFiles.find((f) => f.path === path);
-    const next = value.trim().replace(/\.py$/i, "");
-    if (!old || !next || next === old.name.replace(/\.py$/i, "")) return;
-    try {
-      const f = await api.pyRenameFile(path, next);
-      await refreshPy();
-      // 已打开的标签要跟着改名,否则保存会写回旧路径
-      useApp.setState((s) => ({
-        tabs: s.tabs.map((t) =>
-          t.kind === "python" && t.path === path
-            ? { ...t, path: f.path, title: f.name.replace(/\.py$/i, "") }
-            : t,
-        ),
-      }));
-    } catch (e) {
-      useApp.getState().showToast({ kind: "error", text: `改名失败:${String(e)}` });
-    }
-  };
-  return (
-    <div className="files-panel">
-      <div className="files-group">
-        <div className="files-group-head">SQL 脚本</div>
-        {savedQueries.length === 0 ? (
-          <div className="side-empty sm">还没有已存脚本。查询标签右键「保存为脚本」即可。</div>
-        ) : (
-          <div className="sq-list">
-            {savedQueries.map((q) => (
-              <div
-                key={q.id}
-                className="sq-row"
-                title={q.name}
-                onClick={() => useApp.getState().openSavedQuery(q.id)}
-              >
-                <FileCode2 size={13} className="sq-icon" />
-                <span className="sq-name">{q.name}</span>
-                <button
-                  className="sq-del"
-                  title="删除脚本"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    useApp.getState().deleteSavedQuery(q.id);
-                  }}
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="files-group">
-        <div className="files-group-head">看板网页</div>
-        {boardFiles.length === 0 ? (
-          <div className="side-empty sm">还没有。看板里点「导出网页」,文件会存到这儿,点一下就能导回来继续编辑。</div>
-        ) : (
-          <div className="sq-list">
-            {boardFiles.map((f) => (
-              <div key={f.path} className="sq-row" title={`${f.path}\n点击:还原成新草稿并打开编辑`} onClick={() => void openBoard(f)}>
-                <Globe size={13} className="sq-icon" style={{ color: "var(--c-table)" }} />
-                <span className="sq-name">{f.name.replace(/\.html?$/i, "")}</span>
-                <button
-                  className="sq-del"
-                  title="删除这个导出文件"
-                  onClick={(e) => { e.stopPropagation(); void deleteBoard(f.path); }}
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-      <div className="files-group">
-        <div className="files-group-head">
-          <span>Python 脚本</span>
-          <button
-            className="fg-add"
-            title={pyDir ? `脚本目录:${pyDir}\n点击在访达里打开` : "脚本目录"}
-            onClick={() => {
-              if (!pyDir) return;
-              void import("@tauri-apps/plugin-opener")
-                .then((m) => m.revealItemInDir(pyDir))
-                .catch(() => {});
-            }}
-          >
-            <FolderOpen size={13} />
-          </button>
-          <button className="fg-add" title="新建 Python 脚本" onClick={newPy}>
-            <Plus size={13} />
-          </button>
-        </div>
-        {pyFiles.length === 0 ? (
-          <div className="side-empty sm">
-            还没有脚本。点右上角 <Plus size={11} style={{ verticalAlign: "-1px" }} /> 新建 .py —— 内置
-            Python + pandas,直接跑。建好后双击文件名可以改名。
-          </div>
-        ) : (
-          <div className="sq-list">
-            {pyFiles.map((f) => (
-              <div
-                key={f.path}
-                className="sq-row"
-                title={f.path}
-                onDoubleClick={() => setRenaming({ path: f.path, value: f.name.replace(/\.py$/i, "") })}
-                onClick={() => {
-                  if (renaming?.path === f.path) return;
-                  useApp.getState().openPythonTab({ name: f.name, path: f.path });
-                }}
-              >
-                <Code2 size={13} className="sq-icon" style={{ color: "var(--amber)" }} />
-                {renaming?.path === f.path ? (
-                  <input
-                    className="qt-rename sq-rename"
-                    autoFocus
-                    value={renaming.value}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={(e) => setRenaming({ path: f.path, value: e.target.value })}
-                    onBlur={() => void commitRename()}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") void commitRename();
-                      else if (e.key === "Escape") setRenaming(null);
-                    }}
-                  />
-                ) : (
-                  <span className="sq-name">{f.name}</span>
-                )}
-                <button
-                  className="sq-act"
-                  title="重命名"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setRenaming({ path: f.path, value: f.name.replace(/\.py$/i, "") });
-                  }}
-                >
-                  <SquarePen size={12} />
-                </button>
-                <button
-                  className="sq-del"
-                  title="删除脚本"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void deletePy(f.path);
-                  }}
-                >
-                  <Trash2 size={12} />
-                </button>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </div>
-  );
-}
-
 export default function Sidebar() {
   const { t } = useI18n();
-  const rootKeys = useApp((s) => s.rootKeys);
+  const hasConnections = useApp((s) => Object.keys(s.meta).length > 0);
+  const [refreshing, setRefreshing] = useState(false);
   const connections = useApp((s) => s.connections);
   const savedQueries = useApp((s) => s.savedQueries);
-  const tabs = useApp((s) => s.tabs);
+  const tabCount = useApp((s) => s.tabs.length);
   const hiddenCount = useApp((s) => s.hiddenKeys.length);
   const showHidden = useApp((s) => s.showHidden);
   const [deleteNode, setDeleteNode] = useState<TreeNode | null>(null);
+  const [importTarget, setImportTarget] = useState<{ connId: string; database: string; schema?: string; initialTable?: string } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const { askConfirm, confirmDialog } = useConfirm();
   /* 删连接会连同保存的密码一起删掉,撤不回;手动提交模式下断开,没提交的修改会随连接一起回滚。
      这两下原来点了就生效,右键菜单里点偏一行就没了。 */
@@ -342,7 +129,11 @@ export default function Sidebar() {
   const [section, setSection] = useState<Section>(
     () => (localStorage.getItem(SECTION_KEY) as Section) || "conn",
   );
+  const body = useRef<HTMLDivElement>(null);
+  const scrollPositions = useRef<Record<Section, number>>({ conn: 0, editor: 0, files: 0 });
   const changeSection = (s: Section) => {
+    if (section === s) return;
+    scrollPositions.current[section] = body.current?.scrollTop ?? 0;
     setSection(s);
     try {
       localStorage.setItem(SECTION_KEY, s);
@@ -357,10 +148,10 @@ export default function Sidebar() {
     return () => window.removeEventListener("resize", close);
   }, []);
 
-  const openContext = (node: TreeNode, e: React.MouseEvent) => {
+  const openContext = useCallback((node: TreeNode, e: React.MouseEvent) => {
     e.preventDefault();
     setMenu({ x: e.clientX, y: e.clientY, node });
-  };
+  }, []);
 
   const buildItems = (node: TreeNode): MenuItem[] => {
     const s = useApp.getState();
@@ -407,6 +198,14 @@ export default function Sidebar() {
                 icon: <Unplug size={15} />,
                 onClick: () => void disconnectConnection(node.connId, cfg?.name ?? node.label),
                 sep: true,
+              },
+              {
+                label: t("action.refresh"),
+                icon: <RefreshCw size={15} />,
+                onClick: () => {
+                  setMenu(null);
+                  void s.refreshNode(node.key, { deep: true });
+                },
               },
               {
                 label: t("action.edit"),
@@ -459,6 +258,18 @@ export default function Sidebar() {
             },
           },
           { label: t("action.newQuery"), icon: <SquareTerminal size={15} />, onClick: () => newQuery() },
+          ...(node.database
+            ? [
+                {
+                  label: "导入 CSV / Excel…",
+                  icon: <Upload size={15} />,
+                  onClick: () => {
+                    setMenu(null);
+                    setImportTarget({ connId: node.connId, database: node.database!, schema: node.schema });
+                  },
+                },
+              ]
+            : []),
           {
             label: t("action.refresh"),
             icon: <RefreshCw size={15} />,
@@ -472,6 +283,18 @@ export default function Sidebar() {
         ];
       case "folder":
         return [
+          ...(node.database && node.folderType === "tables"
+            ? [
+                {
+                  label: "导入 CSV / Excel…",
+                  icon: <Upload size={15} />,
+                  onClick: () => {
+                    setMenu(null);
+                    setImportTarget({ connId: node.connId, database: node.database!, schema: node.schema });
+                  },
+                },
+              ]
+            : []),
           {
             label: t("action.refresh"),
             icon: <RefreshCw size={15} />,
@@ -516,6 +339,23 @@ export default function Sidebar() {
             },
           },
           { label: t("action.newQuery"), icon: <SquareTerminal size={15} />, onClick: () => newQuery() },
+          ...(node.kind === "table" && node.database
+            ? [
+                {
+                  label: "导入数据 (CSV / Excel)…",
+                  icon: <Upload size={15} />,
+                  onClick: () => {
+                    setMenu(null);
+                    setImportTarget({
+                      connId: node.connId,
+                      database: node.database!,
+                      schema: node.schema,
+                      initialTable: node.table ?? node.label,
+                    });
+                  },
+                },
+              ]
+            : []),
           {
             sep: true,
             label: "问 AI",
@@ -551,9 +391,9 @@ export default function Sidebar() {
   };
 
   const SECTIONS: { key: Section; label: string; icon: React.ReactNode; badge?: number }[] = [
-    { key: "conn", label: "连接", icon: <DbIcon size={15} />, badge: connections.length || undefined },
-    { key: "editor", label: "编辑器", icon: <Code2 size={15} />, badge: tabs.length || undefined },
-    { key: "files", label: "文件", icon: <Files size={15} />, badge: savedQueries.length || undefined },
+    { key: "conn", label: t("sidebar.tabConnections"), icon: <DbIcon size={13} />, badge: connections.length || undefined },
+    { key: "editor", label: t("sidebar.tabEditors"), icon: <Code2 size={13} />, badge: tabCount || undefined },
+    { key: "files", label: t("sidebar.tabFiles"), icon: <Files size={13} />, badge: savedQueries.length || undefined },
   ];
 
   return (
@@ -564,7 +404,9 @@ export default function Sidebar() {
             key={s.key}
             className={`side-tab ${section === s.key ? "on" : ""}`}
             onClick={() => changeSection(s.key)}
-            title={s.label}
+            title={s.badge ? `${s.label} · ${s.badge}` : s.label}
+            aria-label={s.badge ? `${s.label} · ${s.badge}` : s.label}
+            aria-pressed={section === s.key}
           >
             {s.icon}
             <span className="st-label">{s.label}</span>
@@ -575,8 +417,31 @@ export default function Sidebar() {
 
       <div className="sidebar-head">
         <span className="title">
-          {section === "conn" ? t("sidebar.connections") : section === "editor" ? "打开的编辑器" : "文件"}
+          {section === "conn" ? t("sidebar.connections") : section === "editor" ? t("sidebar.openEditors") : t("sidebar.tabFiles")}
         </span>
+        {section === "conn" && (
+          <button
+            className="icon-btn"
+            title={t("sidebar.refreshObjects")}
+            aria-label={t("sidebar.refreshObjects")}
+            disabled={!hasConnections || refreshing}
+            onClick={async () => {
+              const state = useApp.getState();
+              const connectedRoots = state.rootKeys.filter(key => {
+                const node = state.nodes[key];
+                return node && state.meta[node.connId];
+              });
+              setRefreshing(true);
+              try {
+                await Promise.all(connectedRoots.map(key => state.refreshNode(key, { silent: true, deep: true })));
+              } finally {
+                setRefreshing(false);
+              }
+            }}
+          >
+            <RefreshCw size={15} className={refreshing ? "spin" : undefined} />
+          </button>
+        )}
         {section === "conn" && hiddenCount > 0 && (
           <button
             className={`icon-btn ${showHidden ? "on" : ""}`}
@@ -591,45 +456,55 @@ export default function Sidebar() {
             <Plus size={17} />
           </button>
         )}
-        {section === "editor" && tabs.length > 0 && (
+        {section === "editor" && tabCount > 0 && (
           <button
             className="icon-btn"
             title="关闭全部编辑器"
-            onClick={() => tabs.forEach((tb) => useApp.getState().closeTab(tb.id))}
+            onClick={() => useApp.getState().tabs.forEach((tb) => useApp.getState().closeTab(tb.id))}
           >
             <X size={16} />
           </button>
         )}
       </div>
 
-      <div className="side-body">
-        {section === "conn" &&
-          (connections.length === 0 ? (
-            <div className="sidebar-empty">
-              <DbIcon size={30} style={{ color: "var(--text-3)" }} />
-              <h4>{t("sidebar.noConnections")}</h4>
-              <p>{t("sidebar.emptyHelp")}</p>
-              <button className="btn primary" onClick={() => useApp.getState().openDialog()}>
-                <Plus size={15} /> {t("toolbar.newConnection")}
-              </button>
-              <div style={{ height: 10 }} />
-              <button className="btn" onClick={() => useApp.getState().createDemo()}>
-                <Sparkles size={15} /> {t("sidebar.tryDemo")}
-              </button>
-            </div>
-          ) : (
-            <div className="tree">
-              {rootKeys.map((k) => (
-                <TreeRow key={k} nodeKey={k} depth={0} onContext={openContext} />
-              ))}
-            </div>
-          ))}
+      <SidebarBody viewport={body} positions={scrollPositions} section={section}
+        showTree={section === "conn" && connections.length > 0} onContext={openContext}>
+        {section === "conn" && connections.length === 0 && (
+          <div className="sidebar-empty">
+            <DbIcon size={30} style={{ color: "var(--text-3)" }} />
+            <h4>{t("sidebar.noConnections")}</h4>
+            <p>{t("sidebar.emptyHelp")}</p>
+            <button className="btn primary" onClick={() => useApp.getState().openDialog()}>
+              <Plus size={15} /> {t("toolbar.newConnection")}
+            </button>
+            <div style={{ height: 10 }} />
+            <button className="btn" onClick={() => useApp.getState().createDemo()}>
+              <Sparkles size={15} /> {t("sidebar.tryDemo")}
+            </button>
+          </div>
+        )}
         {section === "editor" && <EditorList />}
-        {section === "files" && <FilesPanel />}
-      </div>
+        {section === "files" && <FilesPanel onOpenHistory={() => setHistoryOpen(true)} />}
+      </SidebarBody>
 
       {confirmDialog}
       {deleteNode && <DeleteObjectDialog key={deleteNode.key} node={deleteNode} onClose={() => setDeleteNode(null)}/>}
+      {importTarget && (
+        <Suspense fallback={null}>
+          <DataImportDialog
+            connId={importTarget.connId}
+            database={importTarget.database}
+            schema={importTarget.schema}
+            initialTable={importTarget.initialTable}
+            onClose={() => setImportTarget(null)}
+          />
+        </Suspense>
+      )}
+      {historyOpen && (
+        <Suspense fallback={null}>
+          <QueryHistoryDialog onClose={() => setHistoryOpen(false)} />
+        </Suspense>
+      )}
       {menu && (
         <>
           <div className="ctx-backdrop" onMouseDown={() => setMenu(null)} onContextMenu={(e) => { e.preventDefault(); setMenu(null); }} />

@@ -1,4 +1,3 @@
-
 use super::*;
 
 fn client() -> reqwest::Client {
@@ -308,4 +307,45 @@ async fn stalled_sse_stream_times_out_cleanly() {
         err.to_string().contains("超时"),
         "卡死的流式连接应按空闲超时断开,实际:{err}"
     );
+}
+
+#[tokio::test]
+async fn authenticated_local_endpoint_lists_models_and_runs_inference() {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let base = format!("http://{}/v1", server.server_addr().to_ip().unwrap());
+    let config = serde_json::json!({
+        "local": {"baseUrl": base, "apiKey": "local-fixture-key"},
+        "cloud": {"baseUrl": "https://api.example.com/v1", "apiKey": "cloud-fixture-key"}
+    })
+    .to_string();
+    let masked = credentials::present_service_config("ai.config", &config).unwrap();
+    assert!(!masked.contains("fixture-key"));
+    let kept = credentials::merge_ai_config(Some(&config), &masked).unwrap();
+    let worker = std::thread::spawn(move || {
+        for path in ["/v1/models", "/v1/chat/completions"] {
+            let req = server
+                .recv_timeout(Duration::from_secs(5))
+                .unwrap()
+                .unwrap();
+            assert_eq!(req.url(), path);
+            assert!(req.headers().iter().any(|h| h.field.equiv("Authorization")
+                && h.value.as_str() == "Bearer local-fixture-key"));
+            req.respond(tiny_http::Response::from_string("{}")).unwrap();
+        }
+    });
+    for (method, path) in [("GET", "models"), ("POST", "chat/completions")] {
+        let (url, key) = resolve_proxy_target(&kept, "local", &base, path).unwrap();
+        let response = execute(&client(), method, &url, &key, None, 3_000)
+            .await
+            .unwrap();
+        assert_eq!(response.status, 200);
+    }
+    worker.join().unwrap();
+    let moved =
+        serde_json::json!({"local": {"baseUrl": "http://127.0.0.1:8124/v1", "hasKey": true}})
+            .to_string();
+    let merged = credentials::merge_ai_config(Some(&kept), &moved).unwrap();
+    let (_, key) =
+        resolve_proxy_target(&merged, "local", "http://127.0.0.1:8124/v1", "models").unwrap();
+    assert!(key.is_empty());
 }

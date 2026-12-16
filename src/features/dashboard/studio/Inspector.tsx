@@ -9,19 +9,20 @@
  * 原来数据在左、样式在右、筛选又在另一个页签里,改一个组件要来回跑三处。
  */
 import { useState } from "react";
-import { CalendarRange, Lightbulb, Plus, X } from "lucide-react";
+import { CalendarRange, ChevronDown, Lightbulb, Plus, Settings2, Trash2, X } from "lucide-react";
 import { nanoid } from "nanoid";
 import { useI18n } from "../../../hooks/useI18n";
 import { useDatasets } from "../../datasets/datasetsStore";
-import { isTimeField } from "../../datasets/domain";
+import { isTimeField, type Dataset } from "../../datasets/domain";
 import { useFieldValues } from "../useFieldValues";
 import DateRangePicker from "../components/DateRangePicker";
 import { isStaticWidget, type DashboardKpiOptions, type DashboardWidget, type DashboardWidgetType } from "../domain";
 import Shelf, { FieldIcon, type FieldValuesPort } from "./Shelf";
+import DatasetPicker from "./DatasetPicker";
 import StylePanel from "./StylePanel";
 import { convertWidget, fieldLabel, recommend, shelvesOf } from "./smart";
 import { ALL_KINDS, TYPE_META } from "./catalog";
-import { CommitInput, MenuItem, Pop, Section, Seg, Toggle } from "../../../components/StudioKit";
+import { CommitInput, MenuItem, Pop, PopButton, Section, Seg, Toggle } from "../../../components/StudioKit";
 import type { WidgetCondition } from "../../datasets/widgetQuery";
 
 export { TYPE_META };
@@ -44,12 +45,13 @@ export function absorbLegacyLocks(widget: DashboardWidget): DashboardWidget {
   return { ...widget, bindings: { ...widget.bindings, conditions }, options: { ...widget.options, lockedScope } };
 }
 
-export default function Inspector({ widget: raw, scope, onChange, onDelete }: {
+export default function Inspector({ widget: raw, scope, onChange, onDelete, onDataset }: {
   widget?: DashboardWidget;
   /** 看板的数据日期 —— 锁定日期时的默认起止。 */
   scope: { start: string; end: string };
   onChange: (widget: DashboardWidget) => void;
   onDelete: (id: string) => void;
+  onDataset: (id: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("data");
   const { t } = useI18n();
@@ -59,64 +61,19 @@ export default function Inspector({ widget: raw, scope, onChange, onDelete }: {
   const fv = useFieldValues(widget?.datasetId, undefined, t);
   const values: FieldValuesPort = { valuesOf: fv.valuesOf, load: (f) => void fv.load(f) };
 
-  if (!widget) {
-    return (
-      <aside className="st-inspector">
-        <div className="st-insp-empty">
-          <b>选中一个组件来设置它</b>
-          <p>或者从左边把字段拖到画布空白处,直接生成一张图。</p>
-          <ul>
-            <li><kbd>单击</kbd> 字段 → 加进选中的组件</li>
-            <li><kbd>拖</kbd> 字段 → 放进任意字段区</li>
-            <li><kbd>⌘Z</kbd> 撤销 · <kbd>⌘S</kbd> 保存</li>
-            <li><kbd>⌫</kbd> 删除选中的组件 · <kbd>⌘D</kbd> 复制</li>
-          </ul>
-        </div>
-      </aside>
-    );
-  }
+  if (!widget) return null;
 
   const isData = shelvesOf(widget.type).length > 0;
   const patch = (change: Partial<DashboardWidget>) => onChange({ ...widget, ...change });
-  const recs = isData ? recommend(widget, dataset).filter((r) => r.type !== widget.type).slice(0, 2) : [];
-  const best = isData ? recommend(widget, dataset)[0] : undefined;
   const Icon = TYPE_META[widget.type].icon;
-  /* 切换条:取数的组件之间随时换,字段跟过去。文本、图片、容器不取数,没得换。 */
-  const choices = isData ? ALL_KINDS.filter((k) => !isStaticWidget(k.type)) : [];
-  const switchTo = (type: DashboardWidgetType) => onChange(convertWidget(widget, type, dataset));
-
   return (
     <aside className="st-inspector">
       <div className="st-insp-head">
-        <Icon size={15} className="st-insp-icon" />
+        {isData ? <TypePicker key={widget.id} widget={widget} dataset={dataset} onChange={onChange} />
+          : <Icon size={15} className="st-insp-icon" />}
         <CommitInput className="st-insp-title" value={widget.title} ariaLabel="组件标题" onCommit={(title) => patch({ title })} />
-        <button type="button" className="icon-btn" title="删除组件 (⌫)" onClick={() => onDelete(widget.id)}><X size={14} /></button>
+        <button type="button" className="icon-btn" title="删除组件 (⌫)" onClick={() => onDelete(widget.id)}><Trash2 size={14} /></button>
       </div>
-      {choices.length > 1 && (
-        <div className="st-types" role="radiogroup" aria-label="组件类型">
-          {choices.map((kind) => {
-            const I = kind.icon;
-            const on = kind.type === widget.type;
-            const rec = !!best && best.type !== widget.type && best.type === kind.type;
-            return (
-              <button type="button" key={kind.type} role="radio" aria-checked={on} className={`${on ? "on" : ""} ${rec ? "rec" : ""}`}
-                title={`${kind.label} · ${kind.hint}`} onClick={() => switchTo(kind.type)}>
-                <I size={15} /><span>{kind.short ?? kind.label}</span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-      {recs.length > 0 && best && best.type !== widget.type && (
-        <div className="st-rec">
-          <Lightbulb size={13} />
-          <span>这些字段更适合</span>
-          {recs.map((r) => (
-            <button type="button" key={r.type} title={r.reason} onClick={() => switchTo(r.type)}>{TYPE_META[r.type].label}</button>
-          ))}
-        </div>
-      )}
-
       <div className="st-tabs" role="tablist">
         {(isData ? [["data", "数据"], ["style", "样式"], ["interact", "交互"]] : [["style", "设置"]]).map(([id, label]) => (
           <button type="button" role="tab" key={id} aria-selected={(isData ? tab : "style") === id} className={(isData ? tab : "style") === id ? "on" : ""}
@@ -125,28 +82,86 @@ export default function Inspector({ widget: raw, scope, onChange, onDelete }: {
       </div>
 
       <div className="st-insp-body">
-        {isData && tab === "data" && <DataTab widget={widget} dataset={dataset} values={values} scope={scope} onChange={onChange} />}
-        {(!isData || tab === "style") && <StylePanel widget={widget} dataset={dataset} onChange={onChange} />}
+        {isData && tab === "data" && (
+          <>
+            <div className="st-source">
+              <DatasetPicker widget={widget} datasetId={widget.datasetId} onDataset={onDataset} onChange={onChange} />
+              {dataset && <button type="button" className="icon-btn" title="编辑数据集"
+                onClick={() => useDatasets.getState().edit(dataset.id)}><Settings2 size={14} /></button>}
+            </div>
+            <DataTab widget={widget} dataset={dataset} values={values} scope={scope} onChange={onChange} />
+          </>
+        )}
+        {(!isData || tab === "style") && <StylePanel key={widget.id} widget={widget} dataset={dataset} onChange={onChange} />}
         {isData && tab === "interact" && <InteractTab widget={widget} dataset={dataset} onChange={onChange} />}
       </div>
     </aside>
   );
 }
 
+interface WidgetSettings {
+  widget: DashboardWidget;
+  dataset?: Dataset;
+  onChange: (widget: DashboardWidget) => void;
+}
+
+function TypePicker({ widget, dataset, onChange }: WidgetSettings) {
+  const current = TYPE_META[widget.type];
+  const Icon = current.icon;
+  return (
+    <PopButton className="st-type-picker" title="切换图表类型" width={344}
+      label={<><Icon size={14} />{current.short ?? current.label}<ChevronDown size={12} /></>}>
+      {(close) => {
+        const choices = ALL_KINDS.filter((kind) => !isStaticWidget(kind.type));
+        const recommendations = recommend(widget, dataset);
+        const best = recommendations[0];
+        const recs = recommendations.filter((r) => r.type !== widget.type).slice(0, 2);
+        const switchTo = (type: DashboardWidgetType) => {
+          close();
+          if (type !== widget.type) onChange(convertWidget(widget, type, dataset));
+        };
+        return (
+          <>
+            <div className="st-types" role="radiogroup" aria-label="组件类型">
+              {choices.map((kind) => {
+                const I = kind.icon;
+                const on = kind.type === widget.type;
+                const rec = !!best && best.type !== widget.type && best.type === kind.type;
+                return (
+                  <button type="button" key={kind.type} role="radio" aria-checked={on} className={`${on ? "on" : ""} ${rec ? "rec" : ""}`}
+                    title={`${kind.label} · ${kind.hint}`} onClick={() => switchTo(kind.type)}>
+                    <I size={15} /><span>{kind.short ?? kind.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+            {recs.length > 0 && best && best.type !== widget.type && (
+              <div className="st-rec">
+                <Lightbulb size={13} />
+                <span>这些字段更适合</span>
+                {recs.map((r) => (
+                  <button type="button" key={r.type} title={r.reason} onClick={() => switchTo(r.type)}>{TYPE_META[r.type].label}</button>
+                ))}
+              </div>
+            )}
+          </>
+        );
+      }}
+    </PopButton>
+  );
+}
+
 /* ── 数据 ─────────────────────────────────────────────────────────── */
 
-function DataTab({ widget, dataset, values, scope, onChange }: {
-  widget: DashboardWidget;
-  dataset?: ReturnType<typeof useDatasets.getState>["datasets"][number];
+function DataTab({ widget, dataset, values, scope, onChange }: WidgetSettings & {
   values: FieldValuesPort;
   scope: { start: string; end: string };
-  onChange: (w: DashboardWidget) => void;
 }) {
   if (!dataset) {
     return (
       <div className="st-insp-note">
         <b>{widget.datasetId ? "这个组件用的数据集不在了" : "还没选数据"}</b>
-        <p>在左边字段面板顶上选一个数据集,再把字段点进来或拖进来。</p>
+        <p>在上方选择数据集，再用各栏的加号添加字段。</p>
       </div>
     );
   }
@@ -156,6 +171,9 @@ function DataTab({ widget, dataset, values, scope, onChange }: {
   const setLock = (next?: { start?: string; end?: string }) =>
     onChange({ ...widget, options: { ...widget.options, lockedScope: next?.start && next.end ? { start: next.start, end: next.end } : undefined } });
   const topN = widget.options.topN ?? 0;
+  const canLimit = (["bar", "pie", "funnel", "line", "table", "ranking", "radar", "treemap"] as DashboardWidgetType[]).includes(widget.type);
+  const rangeSummary = [hasTime && (dateMode === "lock" ? `${lock!.start} – ${lock!.end}` : "跟随看板"),
+    canLimit && (topN ? `前 ${topN}` : "全部")].filter(Boolean).join(" · ");
 
   return (
     <div className="st-data">
@@ -163,22 +181,26 @@ function DataTab({ widget, dataset, values, scope, onChange }: {
         <Shelf key={shelf} widget={widget} shelf={shelf} dataset={dataset} onChange={onChange} values={values} />
       ))}
 
-      {hasTime && (
-        <div className="st-block">
-          <div className="st-block-head"><CalendarRange size={13} />日期范围</div>
-          <Seg size="sm" value={dateMode} onChange={(v) => setLock(v === "lock" ? { start: scope.start, end: scope.end } : undefined)}
-            options={[{ value: "follow", label: "跟随看板", title: "随看板顶上的「数据日期」变" }, { value: "lock", label: "固定一段", title: "不随看板日期变,查看者也改不了" }]} />
-          {dateMode === "lock" && <div className="st-block-row"><DateRangePicker start={lock!.start!} end={lock!.end!} onChange={(start, end) => setLock({ start, end })} /></div>}
-        </div>
-      )}
+      {(hasTime || canLimit) && (
+        <Section id="data-range" title="显示范围" defaultOpen={false} aside={rangeSummary}>
+          {hasTime && (
+            <div className="st-block">
+              <div className="st-block-head"><CalendarRange size={13} />日期范围</div>
+              <Seg size="sm" value={dateMode} onChange={(v) => setLock(v === "lock" ? { start: scope.start, end: scope.end } : undefined)}
+                options={[{ value: "follow", label: "跟随看板", title: "随看板顶上的「数据日期」变" }, { value: "lock", label: "固定一段", title: "不随看板日期变,查看者也改不了" }]} />
+              {dateMode === "lock" && <div className="st-block-row"><DateRangePicker start={lock!.start!} end={lock!.end!} onChange={(start, end) => setLock({ start, end })} /></div>}
+            </div>
+          )}
 
-      {(["bar", "pie", "funnel", "line", "table", "ranking", "radar", "treemap"] as DashboardWidgetType[]).includes(widget.type) && (
-        <div className="st-block">
-          <div className="st-block-head">显示多少</div>
-          <Seg size="sm" value={topN} onChange={(v) => onChange({ ...widget, options: { ...widget.options, topN: v } })}
-            options={[{ value: 0, label: "全部" }, { value: 5, label: "前 5" }, { value: 10, label: "前 10" }, { value: 20, label: "前 20" }, { value: 50, label: "前 50" }]} />
-          {topN > 0 && <small className="st-hint">按第一个数值从大到小取前 {topN}{widget.type === "pie" ? ",其余可在样式里合并成「其他」" : ""}</small>}
-        </div>
+          {canLimit && (
+            <div className="st-block">
+              <div className="st-block-head">显示多少</div>
+              <Seg size="sm" value={topN} onChange={(v) => onChange({ ...widget, options: { ...widget.options, topN: v } })}
+                options={[{ value: 0, label: "全部" }, { value: 5, label: "前 5" }, { value: 10, label: "前 10" }, { value: 20, label: "前 20" }, { value: 50, label: "前 50" }]} />
+              {topN > 0 && <small className="st-hint">按第一个数值从大到小取前 {topN}{widget.type === "pie" ? ",其余可在样式里合并成「其他」" : ""}</small>}
+            </div>
+          )}
+        </Section>
       )}
     </div>
   );

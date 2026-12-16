@@ -19,6 +19,8 @@ interface Props {
   ctx: EditorAiContext;
   /** Run the current selection (or whole statement) in the editor's own tab. */
   onRunSelection: () => void;
+  /** Run EXPLAIN on the selected (or current single) SELECT statement. */
+  onExplain?: () => void;
   /** Open the AI dialog for a specific action, or "ask" for the free-ask box. */
   onAiAction: (action: InlineAction | "ask") => void;
   onClose: () => void;
@@ -27,7 +29,7 @@ interface Props {
 /** The SQL editor's right-click menu: Run-selected plus an AI submenu that
  *  reveals the inline actions on hover. Picking an AI item opens the existing
  *  AI dialog (AiInline) unchanged. */
-export default function EditorContextMenu({ ctx, onRunSelection, onAiAction, onClose }: Props) {
+export default function EditorContextMenu({ ctx, onRunSelection, onExplain, onAiAction, onClose }: Props) {
   const t = useAiStrings();
   const hasSelection = !!ctx.selection.trim();
   const fit = useViewportFit(ctx);
@@ -61,16 +63,16 @@ export default function EditorContextMenu({ ctx, onRunSelection, onAiAction, onC
   return (
     <>
       <div
-        className="editor-ctx-backdrop"
+        className="ctx-backdrop editor-ctx-backdrop"
         onMouseDown={onClose}
         onContextMenu={(e) => {
           e.preventDefault();
           onClose();
         }}
       />
-      <div className="editor-ctx" ref={fit.ref} style={fit.style} onMouseDown={(e) => e.stopPropagation()}>
+      <div className="ctx-menu editor-ctx" ref={fit.ref} style={fit.style} onMouseDown={(e) => e.stopPropagation()}>
         <button
-          className="ectx-item"
+          className="ctx-item"
           disabled={!hasSelection}
           onClick={() => {
             onRunSelection();
@@ -79,23 +81,34 @@ export default function EditorContextMenu({ ctx, onRunSelection, onAiAction, onC
         >
           <Play size={14} /> {t("runSelection")}
         </button>
+        {onExplain && (
+          <button
+            className="ctx-item"
+            onClick={() => {
+              onExplain();
+              onClose();
+            }}
+          >
+            <Gauge size={14} /> 执行计划 (EXPLAIN)
+          </button>
+        )}
 
-        <div className="ectx-sep" />
+        <div className="ctx-sep" />
 
         <div
-          className={`ectx-item has-sub${subFlip.x ? " flip-x" : ""}${subFlip.y ? " flip-y" : ""}`}
+          className={`ctx-item has-sub${subFlip.x ? " flip-x" : ""}${subFlip.y ? " flip-y" : ""}`}
           onMouseEnter={(e) => placeSubmenu(e.currentTarget)}
         >
           <Sparkles size={14} style={{ color: "var(--accent)" }} /> AI
           <ChevronRight size={14} className="ectx-caret" />
-          <div className="ectx-submenu">
+          <div className="ctx-menu ectx-submenu">
             {aiActions.map((a) => (
-              <button key={a.id} className="ectx-item" onClick={() => pick(a.id)}>
+              <button key={a.id} className="ctx-item" onClick={() => pick(a.id)}>
                 <a.icon size={14} /> {a.label}
               </button>
             ))}
-            <div className="ectx-sep" />
-            <button className="ectx-item" onClick={() => pick("ask")}>
+            <div className="ctx-sep" />
+            <button className="ctx-item" onClick={() => pick("ask")}>
               <CornerDownLeft size={14} /> {t("askAi")}
             </button>
           </div>

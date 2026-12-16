@@ -1,3 +1,4 @@
+import type { TableLayoutChange } from "../tableLayout";
 import { appearanceBackground, cardReadability, readableColor } from "../cardReadability";
 import { useRef, useState, type CSSProperties } from "react";
 import { Copy, Download, Eye, EyeOff, GripHorizontal, Maximize2, Plus, Sparkles, Trash2 } from "lucide-react";
@@ -19,6 +20,7 @@ import ComponentFilterBar from "./ComponentFilterBar";
 import "../presets.css";
 
 interface Props {
+  onTableChange?: TableLayoutChange;
   staticRender?: boolean;
   previewTabs?: Record<string, string>;
   /** widgetId → AI 建它的理由。人工建的看板为空。 */
@@ -63,6 +65,7 @@ export default function DashboardCanvas({
   onSelect,
   onChange,
   onInteractionStart,
+  onTableChange,
   onDelete,
   onDuplicate,
   onToggle,
@@ -132,6 +135,13 @@ export default function DashboardCanvas({
     return { width: `calc(100% + ${drag.dx}px)`, height: `calc(100% + ${drag.dy}px)`, zIndex: 50, transition: "none" };
   };
 
+  const renderWidget = (widget: DashboardWidget) => (
+    <WidgetRenderer staticRender={staticRender} widget={widget} runtime={runtime[widget.id] ?? runtime[widget.datasetId]}
+      metrics={metrics} dimensionLabels={datasetOf(widget, datasets)?.dimensionLabels} onDrill={onDrill}
+      drillPath={drillPaths[widget.id]} onDrillDown={(value) => onDrillDown(widget.id, value)}
+      onDrillTo={(level) => onDrillTo(widget.id, level)} onTableChange={preview || staticRender ? undefined : onTableChange} />
+  );
+
   const actions = (widget: DashboardWidget) => !preview && (
     <>
       {(widget.type === "line" || widget.type === "bar" || widget.type === "pie" || widget.type === "funnel" || widget.type === "gauge") && (
@@ -178,7 +188,7 @@ export default function DashboardCanvas({
       </header>
       {widget.subtitle && <div className="dash-widget-sub">{widget.subtitle}</div>}
       <ComponentFilterBar widget={widget} dataset={datasetOf(widget, datasets)} scope={scope} value={componentFilterValues[widget.id]} onChange={(value) => onComponentFiltersChange(widget.id, value)} />
-      <div className="dash-widget-body" style={{ padding: ap.padding != null ? ap.padding : undefined }}><WidgetRenderer staticRender={staticRender} widget={widget} runtime={runtime[widget.id] ?? runtime[widget.datasetId]} metrics={metrics} dimensionLabels={datasetOf(widget, datasets)?.dimensionLabels} onDrill={onDrill} drillPath={drillPaths[widget.id]} onDrillDown={(value) => onDrillDown(widget.id, value)} onDrillTo={(level) => onDrillTo(widget.id, level)} /></div>
+      <div className="dash-widget-body" style={{ padding: ap.padding != null ? ap.padding : undefined }}>{renderWidget(widget)}</div>
       {widget.footnote && <div className="dash-widget-foot">{widget.footnote}</div>}
       {!preview && <button className="dash-resize" aria-label={t("dashboard.resizeWidget")} onPointerDown={(event) => begin(event, widget, "resize")}><Maximize2 size={10} /></button>}
     </article>
@@ -248,7 +258,7 @@ export default function DashboardCanvas({
           </header>
           {widget.subtitle && <div className="dash-widget-sub">{widget.subtitle}</div>}
           {widget.type !== "container" && <ComponentFilterBar widget={widget} dataset={datasetOf(widget, datasets)} scope={scope} value={componentFilterValues[widget.id]} onChange={(value) => onComponentFiltersChange(widget.id, value)} />}
-          <div className="dash-widget-body" style={{ padding: ap.padding != null ? ap.padding : undefined }}>{widget.type === "container" ? renderContainer(widget) : <WidgetRenderer staticRender={staticRender} widget={widget} runtime={runtime[widget.id] ?? runtime[widget.datasetId]} metrics={metrics} dimensionLabels={datasetOf(widget, datasets)?.dimensionLabels} onDrill={onDrill} drillPath={drillPaths[widget.id]} onDrillDown={(value) => onDrillDown(widget.id, value)} onDrillTo={(level) => onDrillTo(widget.id, level)} />}</div>
+          <div className="dash-widget-body" style={{ padding: ap.padding != null ? ap.padding : undefined }}>{widget.type === "container" ? renderContainer(widget) : renderWidget(widget)}</div>
           {widget.footnote && <div className="dash-widget-foot">{widget.footnote}</div>}
           {!preview && <button className="dash-resize" aria-label={t("dashboard.resizeWidget")} onPointerDown={(event) => begin(event, widget, "resize")}><Maximize2 size={11} /></button>}
         </article>

@@ -1,15 +1,5 @@
 /* 结果区:结果表格(选中、合计、待保存修改)、表头菜单与列筛选、筛选条、表结构、图表视图,底部面板收起 / 展开。 */
 
-/* 表头菜单里的分组小标题(单元格的值 / 剪贴板)—— 对齐 DBeaver 的分段 */
-.ctx-group {
-  padding: 6px 10px 2px;
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--text-3);
-  letter-spacing: .02em;
-  user-select: none;
-}
-
 /* DBeaver-style column filter form inside the header context menu */
 .ctx-filter {
   padding: 6px 8px 4px;
@@ -153,136 +143,62 @@
   line-height: 1.5;
 }
 
-/* ---------- results ---------- */
-.results {
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-  min-height: 0;
-}
-.execution-tabs {
-  height: 30px;
-  flex: 0 0 30px;
-  display: flex;
-  align-items: stretch;
-  overflow-x: auto;
-  background: var(--header);
-  border-bottom: 1px solid var(--border);
-}
-.execution-tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-width: 88px;
-  padding: 0 12px;
-  border: 0;
-  border-right: 1px solid var(--border);
-  background: transparent;
-  color: var(--text-3);
-  font-size: 14.5px;
-}
-.execution-tabs button.on {
-  background: var(--surface);
-  color: var(--text);
-}
-.execution-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--text-3);
-}
-.execution-dot.ok { background: var(--green); }
-.execution-dot.error { background: var(--red); }
-.results-bar {
-  height: 34px;
-  flex: 0 0 34px;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-}
-.seg {
-  display: inline-flex;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 7px;
-  padding: 2px;
-  gap: 2px;
-}
-.seg button {
-  height: 22px;
-  padding: 0 10px;
-  border: none;
-  background: transparent;
-  color: var(--text-2);
-  border-radius: 5px;
-  font-size: 15px;
-  font-weight: 550;
-  cursor: default;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-}
-.seg button.on {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-.results-meta {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--text-3);
-  font-size: 14.5px;
-}
-.results-meta .warn {
-  color: var(--amber);
-}
-.results-body {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-
 /* data grid */
 .grid {
+  --grid-heading: color-mix(in srgb, var(--gutter) 84%, var(--surface));
+  --grid-column-rule: color-mix(in srgb, var(--grid-line) 66%, transparent);
   position: absolute;
   inset: 0;
   overflow: auto;
   font-family: var(--mono);
-  font-size: 15.5px;
+  font-size: var(--size-ui);
+  background: var(--surface);
+  font-variant-numeric: tabular-nums;
+}
+/* 焦点由选区显示。键盘进入空网格时,用左上角行号标识代替整个容器的外圈。 */
+.grid-wrap > .grid:focus {
+  outline: none;
+  border-radius: 0;
+}
+.grid:focus-visible .gh-gutter {
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 .grid-inner {
   position: relative;
+  min-width: 100%;
 }
 .grid-head {
+  height: 40px;
   position: sticky;
   top: 0;
   z-index: 3;
   display: flex;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
+  background: var(--grid-heading);
+  border-bottom: 1px solid var(--divider);
 }
+.gh-cell, .g-cell { flex-shrink: 0; }
 .gh-cell {
   position: relative;
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 34px;
-  padding: 0 10px;
-  border-right: 1px solid var(--grid-line);
-  color: var(--text-2);
-  font-weight: 550;
+  height: 39px;
+  padding: 0 11px;
+  border-right: 1px solid var(--divider);
+  color: var(--text);
+  font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
 }
+.gh-label { min-width: 0; display: flex; flex-direction: column; gap: 2px; line-height: 1.18; }
 .gh-cell .gh-type {
   color: var(--text-3);
-  font-weight: 500;
-  font-size: 13.5px;
+  font-weight: 450;
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .gh-cell .col-resizer {
   position: absolute;
@@ -303,23 +219,31 @@
   left: 0;
   z-index: 2;
   flex: 0 0 auto;
-  background: var(--surface-2);
+  background: var(--gutter);
   border-right: 1px solid var(--border);
   color: var(--text-3);
   display: flex;
   align-items: center;
   justify-content: flex-end;
   padding: 0 8px;
-  font-size: 14px;
+  font-size: var(--size-meta);
 }
 .grid-head .gh-gutter {
   z-index: 4;
+  background: var(--grid-heading);
+}
+.grid .g-gutter.is-current,
+.grid .gh-cell.is-current {
+  background: var(--accent-soft);
+  color: var(--accent);
 }
 .g-row {
   display: flex;
   height: 30px;
   border-bottom: 1px solid var(--grid-line);
+  min-width: 100%;
 }
+.g-row.alt { background: var(--row-alt); }
 .g-row:hover {
   background: var(--surface-2);
 }
@@ -329,10 +253,14 @@
 .g-cell {
   display: flex;
   align-items: center;
-  height: 30px;
-  padding: 0 10px;
-  border-right: 1px solid var(--grid-line);
+  height: 100%;
+  padding: 0 11px;
+  border-right: 1px solid var(--grid-column-rule);
   white-space: nowrap;
+  overflow: hidden;
+}
+.g-cell-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -349,8 +277,15 @@
 .g-cell.selected {
   background: var(--sel);
 }
-.g-cell.focus {
-  box-shadow: inset 0 0 0 2px var(--accent);
+/* 边框随数据自然滚动,位于固定行号和表头下方,不拦截拖选或编辑。 */
+.grid-selection-edge {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  background: var(--accent);
+}
+.grid.multi-selected .g-cell.selected.focus {
+  background: color-mix(in srgb, var(--sel) 86%, var(--accent));
 }
 .g-cell {
   cursor: default;
@@ -384,8 +319,8 @@
 .g-row:hover .g-cell.dirty {
   background: var(--dirty);
 }
-.g-cell.dirty.focus {
-  box-shadow: inset 3px 0 0 var(--amber), inset 0 0 0 2px var(--accent);
+.g-row .g-cell.dirty.selected {
+  background: var(--sel);
 }
 
 /* added rows (pending INSERT) and rows marked for deletion */
@@ -588,6 +523,7 @@
   color: var(--text-3);
   text-align: center;
   padding: 20px;
+  font-size: var(--size-ui);
 }
 .result-error {
   position: absolute;
@@ -644,20 +580,4 @@
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--text);
-}
-
-/* ---------- 底部面板:收起 / 展开 ---------- */
-.results.collapsed {
-  flex: 0 0 auto;
-  height: auto;
-  min-height: 0;
-}
-.results.collapsed .results-body,
-.results.collapsed .execution-tabs,
-.results.collapsed .routine-results-tabs {
-  display: none;
-}
-.pane-toggle {
-  flex: 0 0 auto;
-  margin-left: 4px;
 }

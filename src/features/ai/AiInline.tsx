@@ -58,7 +58,7 @@ export default function AiInline({ ctx, action, kind, catalog, onRunSql, onClose
   const run = (action: InlineAction, userText?: string) => {
     const code = ctx.selection || ctx.fullText;
     const relevant = pickRelevantTables(userText || code, tables);
-    const messages = buildInlineMessages(kind, relevant, action, action === "ask" ? ctx.selection : code, userText);
+    const messages = buildInlineMessages(kind, relevant, action, action === "ask" ? ctx.selection : code, userText, config.instructions?.inline);
     setPhase("result");
     setReply("");
     setStreaming(true);

@@ -28,7 +28,7 @@ export function useDismissTransition(onDismiss: () => void) {
     // back to a fully opaque panel. animate() also avoids CSS/JS duration drift.
     const exit = node.animate(
       [{ opacity: getComputedStyle(node).opacity }, { opacity: 0 }],
-      { duration: 160, easing: "cubic-bezier(0.22, 0.61, 0.36, 1)", fill: "forwards" },
+      { duration: 90, easing: "ease-out", fill: "forwards" },
     );
     animation.current = exit;
     void exit.finished.then(() => {

@@ -16,7 +16,7 @@ import {
   type DashboardAppearanceOptions, type DashboardChartOptions, type DashboardContainerOptions, type DashboardFunnelOptions,
   type DashboardGaugeOptions, type DashboardKpiOptions, type DashboardTableOptions, type DashboardTextOptions, type DashboardWidget,
 } from "../domain";
-import { dimsOf, fieldLabel } from "./smart";
+import TableStyle from "./TableStyle";
 import { Color, CommitInput, Num, Row, Section, Seg, Sel, Toggle } from "../../../components/StudioKit";
 
 const PRESETS: Array<{ id: string; label: string }> = [
@@ -57,11 +57,14 @@ export default function StylePanel({ widget, dataset, onChange }: {
   const isData = !isStaticWidget(t);
   const isChart = t === "line" || t === "bar" || t === "pie" || t === "funnel";
   const sc = o.scatter ?? {}, ra = o.radar ?? {}, hm = o.heatmap ?? {}, wf = o.waterfall ?? {}, rk = o.ranking ?? {};
+  const cardId = t === "table" ? "table-card" : "card";
+  const numberId = t === "table" ? "table-number" : "number";
   const grouping = t === "table" ? to.grouping ?? false : co.grouping ?? false;
 
   return (
     <div className="st-style">
-      <Section id="card" title="卡片">
+      {t === "table" && <TableStyle widget={widget} dataset={dataset} options={to} onChange={table} />}
+      <Section key={cardId} id={cardId} title="卡片" defaultOpen={t !== "table"}>
         <Row label="副标题"><CommitInput value={widget.subtitle ?? ""} placeholder="一句话说清口径" onCommit={(v) => onChange({ ...widget, subtitle: v || undefined })} /></Row>
         <Row label="脚注"><CommitInput value={widget.footnote ?? ""} placeholder="如:数据截至昨日" onCommit={(v) => onChange({ ...widget, footnote: v || undefined })} /></Row>
         <Row label="标题">
@@ -116,7 +119,7 @@ export default function StylePanel({ widget, dataset, onChange }: {
       )}
 
       {isData && (
-        <Section id="number" title="数字" aside={nf.scale && nf.scale !== "none" ? { wan: "万", yi: "亿", auto: "自动" }[nf.scale] : undefined}>
+        <Section key={numberId} id={numberId} title="数字" defaultOpen={t !== "table"} aside={nf.scale && nf.scale !== "none" ? { wan: "万", yi: "亿", auto: "自动" }[nf.scale] : undefined}>
           <Row label="单位换算">
             <Seg size="sm" value={nf.scale ?? "none"} onChange={(v) => set({ numberFormat: { ...nf, scale: v } })}
               options={[{ value: "none", label: "原样" }, { value: "wan", label: "万" }, { value: "yi", label: "亿" }, { value: "auto", label: "自动", title: "每个数按自己的量级选" }]} />
@@ -288,30 +291,6 @@ export default function StylePanel({ widget, dataset, onChange }: {
             ))}
             <button type="button" className="st-link" onClick={() => chart({ markLine: [...(co.markLine ?? []), { value: 0, label: "" }] })}><Plus size={12} />加一条参考线</button>
           </div>
-        </Section>
-      )}
-
-      {t === "table" && (
-        <Section id="table" title="表格">
-          <Toggle checked={to.columnTotal ?? false} onChange={(v) => table({ columnTotal: v })} label="底部合计行" />
-          <Toggle checked={to.rowTotal ?? false} onChange={(v) => table({ rowTotal: v })} label="右侧合计列" hint="交叉表用" />
-          <Row label="小计">
-            <Sel value={to.subtotalDimension ?? ""} onChange={(v) => table({ subtotalDimension: v || undefined })}
-              options={[{ value: "", label: "不小计" }, ...dimsOf(widget).map((d) => ({ value: d, label: `按 ${fieldLabel(dataset, d)}` }))]} />
-          </Row>
-          <Toggle checked={to.mergeDimensions ?? false} onChange={(v) => table({ mergeDimensions: v })} label="合并相同的维度格" />
-          <Toggle checked={to.freezeDimensions !== false} onChange={(v) => table({ freezeDimensions: v })} label="冻结维度列" />
-          <Toggle checked={to.stripe !== false} onChange={(v) => table({ stripe: v })} label="斑马纹" />
-          <Row label="密度"><Seg size="sm" value={to.density ?? "normal"} onChange={(v) => table({ density: v })} options={[{ value: "compact", label: "紧凑" }, { value: "normal", label: "标准" }, { value: "relaxed", label: "宽松" }]} /></Row>
-          <Row label="每页"><Seg size="sm" value={to.pageSize ?? 20} onChange={(v) => table({ pageSize: v })} options={[10, 20, 50, 100].map((n) => ({ value: n, label: String(n) }))} /></Row>
-          <Row label="表头">
-            <Seg size="sm" value={to.headerAlign ?? "left"} onChange={(v) => table({ headerAlign: v })} options={[{ value: "left", label: "左" }, { value: "center", label: "中" }, { value: "right", label: "右" }]} />
-            <Num value={to.headerFontSize ?? 12} min={9} max={20} onChange={(v) => table({ headerFontSize: v })} suffix="号" />
-          </Row>
-          <Row label="行高">
-            <Num value={to.headerHeight ?? 38} min={24} max={80} onChange={(v) => table({ headerHeight: v })} suffix="表头" />
-            <Num value={to.rowHeight ?? 34} min={24} max={80} onChange={(v) => table({ rowHeight: v })} suffix="数据" />
-          </Row>
         </Section>
       )}
 

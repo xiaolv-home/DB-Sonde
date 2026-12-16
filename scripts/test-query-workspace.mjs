@@ -25,6 +25,27 @@ try {
   assert.equal(m.eqCells('9007199254740993',9007199254740992),false);
   assert.equal(m.eqCells('001','1'),false,'text identity is preserved');
   assert.equal(m.matchFilter(10,'>',null),false);
+  assert.equal(m.matchFilter(null,'<>','x'),false);
+  assert.equal(m.matchFilter('x','<>',null),true);
+  const aliases = {...result, columns:[{name:'n'},{name:'n'}], rows:[[2,0],[1,8],[0,2]]};
+  assert.deepEqual(m.applySortFilter(aliases,{column:'n',columnIndex:1,dir:'desc'},[
+    {column:'n',columnIndex:1,op:'>',value:0},
+  ]).rows,[[1,8],[0,2]],'duplicate column labels address the column selected by the user');
+  assert(m.compareCells('1e2','2')>0 && m.compareCells('1e2','10x')<0 && m.compareCells('2','10x')<0,'mixed values have a consistent sort order');
+  for (const [a,b] of [[-2, -1],[-1e300, 0],['-10.02','-9.99'],['-0.10','-0.09'],
+    ['1.001','1.01'], ['9'.repeat(360),'1'+'0'.repeat(360)], ['1e-400','2e-400']]) {
+    assert(m.compareCells(a,b) < 0 && m.compareCells(b,a) > 0);
+  }
+  assert.equal(m.compareCells('-0.00','0.00'),0);
+  assert.equal(m.compareCells('0001.20','1.2'),0);
+  assert(m.eqCells(0, '-0') && !m.eqCells(Infinity, Infinity) && !m.eqCells(0, ''));
+  const frozen = {columns:[{name:'a'},{name:'b'}], rows:Object.freeze([[2,5],[2,1],[0,6],[1,5],[null,6],[3,4]])};
+  const selected = m.applySortFilter(frozen,{column:'b',dir:'desc'},[
+    {column:'a',op:'>',value:0}, {column:'missing',op:'=',value:1}, {column:'b',op:'>=',value:4},
+  ]);
+  assert.deepEqual(selected.rows,[[2,5],[1,5],[3,4]]);
+  assert.equal(selected.rows[0],frozen.rows[0]);
+  assert.deepEqual(m.applySortFilter(frozen,{column:'a',dir:'desc'},[]).rows.map(row=>row[0]),[3,2,2,1,0,null]);
   const view={sort:{column:'id',dir:'desc'},filters:[{column:'name',op:'like',value:'a'}]};
   assert.strictEqual(m.reconcileResultView(view,{...result,rows:[]}),view,'refresh does not reset view state');
   assert.deepEqual(m.reconcileResultView(view,{...result,columns:[result.columns[0]]}),{sort:view.sort,filters:[]});
@@ -54,6 +75,10 @@ try {
   assert.equal(app.getState().tabs[0].activeExecutionIndex,0);
   assert.strictEqual(app.getState().tabs[0].result,result);
   assert(calls.every(call=>call[1]==='original'));
+  assert.equal(app.getState().tabs[0].database,'original','cannot switch database while a script is running');
+  app.getState().setTabDatabase('q','different');
+  assert.equal(app.getState().tabs[0].database,'different');
+  assert.equal(app.getState().tabs[0].result,undefined,'results do not carry over to another database');
   // 编辑器查询必须带行数上限:不带的话大表一查就把几百 MB 推给界面(实测 30 万行就 1.5GB 内存)
   assert(calls.every(call=>Number.isInteger(call[3]) && call[3] > 0 && call[3] <= 200000), `编辑器查询没带行数上限:${JSON.stringify(calls.map(c=>c[3]))}`);
   // Replaced runs ignore late results and never dispatch their remaining statements.
@@ -78,11 +103,27 @@ try {
   app.setState({meta:{fixture:{id:'fixture',kind:'mysql'}}});
   pending[0].resolve(result);await disconnected;
   assert.equal(calls.length,1,'a replacement connection cannot receive remaining SQL from an old run');
+  assert.equal(app.getState().tabs[0].result,undefined,'a late response cannot publish rows from the old connection');
+  assert.equal(app.getState().tabs[0].running,false);
+  reset([{...q,sql:'SELECT 1'}]);pending=[];calls=[];
+  const explaining=app.getState().explainTab('q');
+  await app.getState().runTab('q');
+  app.getState().setTabDatabase('q','different');
+  assert.equal(app.getState().tabs[0].database,'original');
+  assert.equal(calls.length,1,'run shortcuts cannot start another operation during EXPLAIN');
+  app.setState({meta:{fixture:{id:'fixture',kind:'mysql'}}});
+  pending[0].resolve(result);await explaining;
+  assert.equal(app.getState().tabs[0].explainPlan,undefined);
+  assert.equal(app.getState().tabs[0].explaining,false);
   await assert.rejects(app.getState().saveResultEdits('missing',[{row:0,column:0,newValue:1}]),/不可用/);
   // Save ownership, duplicate guards and pending-edit navigation protection.
   const context={database:'original',schema:'',table:'test',editable:true,previewSql:preview,columns:[{name:'id',isPrimaryKey:true},{name:'name'}]};
   const editTab={...q,sql:preview,tableContext:context,result,executions:[{sql:'SELECT * FROM test',result},{sql:'SELECT other',result:second}]};
-  reset([editTab]);const saving=deferred();let writes=0;
+  reset([editTab]);
+  const session=app.getState().meta.fixture;
+  await assert.rejects(app.getState().saveResultEdits('q',[{row:0,column:1,newValue:'x'}]),/连接已变更|connection changed/);
+  app.setState({tabs:[{...editTab,resultConnection:session}]});
+  const saving=deferred();let writes=0;
   m.api.applyCellEdits=async requests=>{writes++;assert.equal(requests[0].database,'original');assert.equal(requests[0].primaryKey.id,'9007199254740993');await saving.promise;};
   const edits=[{row:0,column:1,oldValue:'B',newValue:'changed'}];
   const save=app.getState().saveResultEdits('q',edits);

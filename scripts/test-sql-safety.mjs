@@ -163,9 +163,9 @@ try {
     assert.equal(sqlLiteral('a\\b', 'sqlite'), "'a\\b'", 'SQLite 不认反斜杠转义,原样');
 
     // 新增的行:没填的格子不写进 INSERT,留给库的默认值 / 自增
-    assert.equal(buildRowInsert('postgres', '', 'public', 't', ['id', 'name', 'note'], [null, '咖啡', undefined]),
+    assert.equal(buildRowInsert('postgres', '', 'public', 't', ['id', 'name', 'note'], [undefined, '咖啡', undefined]),
       `INSERT INTO "public"."t" ("name") VALUES (E'咖啡')`);
-    assert.equal(buildRowInsert('mysql', 'db', '', 't', ['id'], [null]), null, '一格都没填就不插');
+    assert.equal(buildRowInsert('mysql', 'db', '', 't', ['id'], [undefined]), null, '一格都没填就不插');
 
     // 删除:MySQL 上超出 JS 精度的整数主键要再按文本核对一遍(数值比较会四舍五入到相邻的行)
     const del = (value, kind = 'mysql') => buildRowDelete(kind, 'db', 'public', 't', { id: value });
@@ -177,18 +177,15 @@ try {
     assert.doesNotMatch(del('9007199254740993', 'mariadb').replace(/CAST\(`id` AS CHAR\)/, 'X'), /CAST/);
     assert.match(del('9007199254740993', 'mariadb'), /CAST/);
 
-    // 没有主键的表按整行删:NULL 写 IS NULL,只删一行(有一模一样的两行时库里也只少一行)
-    const whole = (kind) => buildRowDelete(kind, 'db', 's', 'logs', { note: 'a', qty: 1, memo: null }, true);
-    assert.equal(whole('sqlite'), `DELETE FROM "logs" WHERE rowid = (SELECT rowid FROM "logs" WHERE "note" = 'a' AND "qty" = 1 AND "memo" IS NULL LIMIT 1)`);
-    assert.equal(whole('mysql'), "DELETE FROM `db`.`logs` WHERE `note` = 'a' AND `qty` = 1 AND `memo` IS NULL LIMIT 1");
-    assert.equal(whole('mariadb'), "DELETE FROM `db`.`logs` WHERE `note` = 'a' AND `qty` = 1 AND `memo` IS NULL LIMIT 1");
-    assert.equal(whole('postgres'), `DELETE FROM "s"."logs" WHERE ctid = (SELECT ctid FROM "s"."logs" WHERE "note" = E'a' AND "qty" = 1 AND "memo" IS NULL LIMIT 1)`);
-    assert.equal(whole('oracle'), `DELETE FROM "s"."logs" WHERE "note" = 'a' AND "qty" = 1 AND "memo" IS NULL AND ROWNUM = 1`);
-    assert.throws(() => whole('clickhouse'), /ClickHouse/);
+    // Ambiguous matches must reach the transaction row-count guard.
+    for (const kind of ['mysql','mariadb','postgres','sqlite','oracle']) {
+      const sql = buildRowDelete(kind, 'db', 's', 'logs', { note: 'a', qty: 1, memo: null }, true);
+      assert.match(sql, /memo. IS NULL/);
+      assert.doesNotMatch(sql, /LIMIT|ROWNUM|ctid|rowid/i);
+      assert.match(sql, /qty. = 1/);
+    }
+    assert.throws(() => buildRowDelete('clickhouse', 'db', '', 'logs', {id:1}, true), /ClickHouse/);
     assert.throws(() => buildRowDelete('mysql', 'db', '', 'logs', {}, true), /定位一行/);
-    // Rust 端的测试(safety_tests 的 tables_without_a_primary_key…)拿这句 SQLite 的去真库跑
-    assert.equal(buildRowDelete('sqlite', '', '', 'logs', { note: 'a', qty: 1 }, true),
-      `DELETE FROM "logs" WHERE rowid = (SELECT rowid FROM "logs" WHERE "note" = 'a' AND "qty" = 1 LIMIT 1)`);
     // 有主键时照旧:主键缺值就拒绝
     assert.throws(() => buildRowDelete('mysql', 'db', '', 't', { id: null }), /完整的主键/);
 

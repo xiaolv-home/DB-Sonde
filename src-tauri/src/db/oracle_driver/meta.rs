@@ -8,21 +8,23 @@ use std::collections::HashSet;
 
 pub type Row = [Option<String>];
 
-pub fn tables_sql(owner: &str) -> String {
+pub fn tables_sql(owner: &str, table: Option<&str>) -> String {
+    let filter = table.map(|name| format!(" AND t.table_name = '{}'", esc(name))).unwrap_or_default();
     let o = esc(owner);
     format!(
         "SELECT t.table_name, t.num_rows, c.comments FROM all_tables t \
          LEFT JOIN all_tab_comments c ON c.owner = t.owner AND c.table_name = t.table_name \
-         WHERE t.owner = '{o}' ORDER BY t.table_name"
+         WHERE t.owner = '{o}'{filter} ORDER BY t.table_name"
     )
 }
 
-pub fn views_sql(owner: &str) -> String {
+pub fn views_sql(owner: &str, table: Option<&str>) -> String {
+    let filter = table.map(|name| format!(" AND v.view_name = '{}'", esc(name))).unwrap_or_default();
     let o = esc(owner);
     format!(
         "SELECT v.view_name, c.comments FROM all_views v \
          LEFT JOIN all_tab_comments c ON c.owner = v.owner AND c.table_name = v.view_name \
-         WHERE v.owner = '{o}' ORDER BY v.view_name"
+         WHERE v.owner = '{o}'{filter} ORDER BY v.view_name"
     )
 }
 
@@ -122,8 +124,10 @@ mod tests {
 
     #[test]
     fn metadata_sql_joins_comments_and_escapes_names() {
-        assert!(tables_sql("QH").contains("all_tab_comments"));
-        assert!(views_sql("QH").contains("all_tab_comments"));
+        assert!(tables_sql("QH", None).contains("all_tab_comments"));
+        assert!(views_sql("QH", None).contains("all_tab_comments"));
+        assert!(tables_sql("QH", Some("T'X")).contains("AND t.table_name = 'T''X'"));
+        assert!(views_sql("QH", Some("V'X")).contains("AND v.view_name = 'V''X'"));
         assert!(columns_sql("QH", "T").contains("all_col_comments"));
         assert!(columns_sql("O'X", "T'Y").contains("'O''X'") && columns_sql("O'X", "T'Y").contains("'T''Y'"), "单引号要转义");
     }

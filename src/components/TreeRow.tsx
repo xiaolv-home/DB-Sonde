@@ -1,3 +1,4 @@
+import { memo } from "react";
 import {
   Database,
   Layers,
@@ -46,28 +47,24 @@ function NodeIcon({ node, engine }: { node: TreeNode; engine?: DatabaseBrand }) 
 }
 
 interface Props {
-  nodeKey: string;
+  node: TreeNode;
+  hidden: boolean;
   depth: number;
   parentKey?: string;
   onContext: (node: TreeNode, e: React.MouseEvent) => void;
 }
 
-export default function TreeRow({ nodeKey, depth, parentKey, onContext }: Props) {
+const TreeRow = memo(function TreeNodeRow({ node, hidden, depth, parentKey, onContext }: Props) {
   const { t } = useI18n();
-  const node = useApp((s) => s.nodes[nodeKey]);
-  const selected = useApp((s) => s.selectedKey === nodeKey);
-  const hidden = useApp((s) => s.hiddenKeys.includes(nodeKey));
-  const showHidden = useApp((s) => s.showHidden);
-  const connId = node?.connId;
-  const meta = useApp(s => connId ? s.meta[connId] : undefined);
+  const selected = useApp((s) => s.selectedKey === node.key);
+  const { connId } = node;
+  const meta = useApp(s => node.kind === "connection" ? s.meta[connId] : undefined);
   const connected = !!meta;
-  const connecting = useApp((s) => (connId ? !!s.connecting[connId] : false));
-  const config = useApp(s => node?.kind === "connection" ? s.connections.find(c => c.id === connId) : undefined);
+  const connecting = useApp((s) => node.kind === "connection" && !!s.connecting[node.connId]);
+  const config = useApp(s => node.kind === "connection" ? s.connections.find(c => c.id === connId) : undefined);
   const connColor = config && connectionAccent(config);
   const engine = config && databaseBrand(config, meta?.serverVersion);
 
-  if (!node) return null;
-  if (hidden && !showHidden) return null; // hidden nodes collapse away
   const isConn = node.kind === "connection";
   const isTableish = node.kind === "table" || node.kind === "view";
 
@@ -89,109 +86,87 @@ export default function TreeRow({ nodeKey, depth, parentKey, onContext }: Props)
   // Single-click only selects the row — it must not expand it.
   const onClick = () => useApp.getState().selectNode(node.key);
 
+  const busy = isConn ? connecting : node.loading;
   const showTwisty = node.hasChildren && (!isConn || connected);
 
   return (
-    <>
-      <div
-        className={`node ${node.kind}${isConn && connColor ? " tinted" : ""}${selected ? " selected" : ""}${hidden ? " hidden-node" : ""}`}
-        style={{
-          paddingLeft: 6 + depth * 14,
-          ...(isConn && connColor ? ({ ["--conn-tint"]: connColor } as React.CSSProperties) : {}),
-        }}
-        draggable={isConn || !!parentKey}
-        onDragStart={(e) => {
-          if (isConn) e.dataTransfer.setData("text/conn", node.connId);
-          else if (parentKey) e.dataTransfer.setData("text/node", node.key);
-          else return;
-          e.dataTransfer.effectAllowed = "move";
-        }}
-        onDragOver={(e) => {
-          const types = e.dataTransfer.types;
-          if (isConn && types.includes("text/conn")) e.preventDefault();
-          else if (parentKey && types.includes("text/node")) e.preventDefault();
-        }}
-        onDrop={(e) => {
-          const types = e.dataTransfer.types;
-          if (isConn && types.includes("text/conn")) {
-            e.preventDefault();
-            const from = e.dataTransfer.getData("text/conn");
-            if (from) useApp.getState().reorderConnections(from, node.connId);
-          } else if (parentKey && types.includes("text/node")) {
-            e.preventDefault();
-            const from = e.dataTransfer.getData("text/node");
-            if (from && from !== node.key) useApp.getState().reorderChild(parentKey, from, node.key);
+    <div
+      className={`node ${node.kind}${isConn && connColor ? " tinted" : ""}${selected ? " selected" : ""}${hidden ? " hidden-node" : ""}`}
+      style={{
+        paddingLeft: 6 + depth * 14,
+        ...(isConn && connColor ? ({ ["--conn-tint"]: connColor } as React.CSSProperties) : {}),
+      }}
+      aria-busy={busy}
+      draggable={isConn || !!parentKey}
+      onDragStart={(e) => {
+        if (isConn) e.dataTransfer.setData("text/conn", node.connId);
+        else if (parentKey) e.dataTransfer.setData("text/node", node.key);
+        else return;
+        e.dataTransfer.effectAllowed = "move";
+      }}
+      onDragOver={(e) => {
+        const types = e.dataTransfer.types;
+        if (isConn && types.includes("text/conn")) e.preventDefault();
+        else if (parentKey && types.includes("text/node")) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        const types = e.dataTransfer.types;
+        if (isConn && types.includes("text/conn")) {
+          e.preventDefault();
+          const from = e.dataTransfer.getData("text/conn");
+          if (from) useApp.getState().reorderConnections(from, node.connId);
+        } else if (parentKey && types.includes("text/node")) {
+          e.preventDefault();
+          const from = e.dataTransfer.getData("text/node");
+          if (from && from !== node.key) useApp.getState().reorderChild(parentKey, from, node.key);
+        }
+      }}
+      onClick={onClick}
+      onDoubleClick={open}
+      onContextMenu={(e) => onContext(node, e)}
+      title={node.detail ? `${node.label} · ${node.detail}` : node.label}
+    >
+      <span
+        className={`twisty ${node.expanded ? "open" : ""} ${showTwisty ? "" : "leaf"}`}
+        onClick={(e) => {
+          if (showTwisty) {
+            e.stopPropagation();
+            useApp.getState().toggleNode(node.key);
           }
         }}
-        onClick={onClick}
-        onDoubleClick={open}
-        onContextMenu={(e) => onContext(node, e)}
-        title={node.detail ? `${node.label} · ${node.detail}` : node.label}
       >
-        <span
-          className={`twisty ${node.expanded ? "open" : ""} ${showTwisty ? "" : "leaf"}`}
-          onClick={(e) => {
-            if (showTwisty) {
-              e.stopPropagation();
-              useApp.getState().toggleNode(node.key);
-            }
-          }}
-        >
-          <ChevronRight size={13} />
-        </span>
+        <ChevronRight size={13} />
+      </span>
 
-        {/* 连接中才呼吸 —— 呼吸灯是「正在发生的事」的信号;
-            给一个稳定的状态点加呼吸,那就成装饰了。 */}
-        {isConn ? (
-          <span className={`dot ${connected ? "on" : ""} ${connecting ? "connecting breathe-glow" : ""}`} />
-        ) : null}
-
-        <span className="nicon">
-          {connecting && isConn ? (
-            <Loader2 size={14} className="spin" />
-          ) : (
-            <NodeIcon node={node} engine={engine} />
-          )}
-        </span>
-
-        <span className="label">{node.label}</span>
-        {node.detail ? <span className="detail">{node.detail}</span> : null}
-
-        {node.loading && !isConn ? (
-          <Loader2 size={13} className="spin" style={{ marginLeft: "auto", color: "var(--text-3)" }} />
-        ) : null}
-
-        {isConn && connected ? (
-          <span
-            className="row-action"
-            style={{ marginLeft: "auto" }}
-            onClick={(e) => {
-              e.stopPropagation();
-              useApp.getState().openQueryTab({ connId: node.connId, title: t("query.title") });
-            }}
-            title={t("action.newQuery")}
-          >
-            <SquareTerminal size={14} />
-          </span>
-        ) : null}
-      </div>
-
-      {node.expanded &&
-        node.childKeys.map((k) => (
-          <TreeRow key={k} nodeKey={k} depth={depth + 1} parentKey={node.key} onContext={onContext} />
-        ))}
-
-      {node.expanded && node.loading && node.childKeys.length === 0 ? (
-        <div className="node" style={{ paddingLeft: 6 + (depth + 1) * 14, color: "var(--text-3)" }}>
-          <span className="twisty leaf" />
-          <span className="nicon">
-            <Loader2 size={13} className="spin" />
-          </span>
-          <span className="label" style={{ color: "var(--text-3)" }}>
-            {t("tree.loading")}
-          </span>
-        </div>
+      {isConn ? (
+        <span className={`dot ${connected ? "on" : ""} ${connecting ? "connecting" : ""}`} />
       ) : null}
-    </>
+
+      <span className="nicon">
+        <NodeIcon node={node} engine={engine} />
+        {busy && <span className="node-busy" role="status" aria-label={t("tree.loading")}>
+          <Loader2 size={13} className="spin" />
+        </span>}
+      </span>
+
+      <span className="label">{node.label}</span>
+      {node.detail ? <span className="detail">{node.detail}</span> : null}
+
+      {isConn && connected ? (
+        <span
+          className="row-action"
+          style={{ marginLeft: "auto" }}
+          onClick={(e) => {
+            e.stopPropagation();
+            useApp.getState().openQueryTab({ connId: node.connId, title: t("query.title") });
+          }}
+          title={t("action.newQuery")}
+        >
+          <SquareTerminal size={14} />
+        </span>
+      ) : null}
+    </div>
   );
-}
+});
+
+export default TreeRow;

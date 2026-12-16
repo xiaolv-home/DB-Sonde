@@ -40,6 +40,9 @@ export interface WidgetSpec {
   userContent?: string;
 }
 
+/** 明细表「行」和「列」各有独立的容量，保存时需要保留两者之和。 */
+export const TABLE_AXIS_LIMIT = 4;
+
 export const WIDGET_SPECS: Record<DashboardWidgetType, WidgetSpec> = {
   kpi: {
     label: "指标卡", shows: "一个或几个大数字,可带同比/环比涨跌", metrics: [1, 6], dimensions: [0, 0],
@@ -90,7 +93,7 @@ export const WIDGET_SPECS: Record<DashboardWidgetType, WidgetSpec> = {
     dimensionRole: "横轴", series: "纵轴", seriesRequired: true, optionKey: "heatmap",
   },
   table: {
-    label: "表格", shows: "明细或透视表,可合计、小计、排序、冻结列", metrics: [0, 12], dimensions: [0, 4],
+    label: "表格", shows: "明细或透视表，可合计、小计、排序、冻结表头和维度列", metrics: [0, 12], dimensions: [0, TABLE_AXIS_LIMIT * 2],
     dimensionRole: "行(透视时可放到列)", optionKey: "table",
   },
   text: {

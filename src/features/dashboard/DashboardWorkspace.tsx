@@ -1,3 +1,4 @@
+import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 import { resolveSemanticDocument } from "./semantic";
 import { widgetTitle } from "./widgetFactory";
@@ -33,7 +34,7 @@ import Inspector from "./studio/Inspector";
 import { FilterRail, TopBar } from "./studio/StudioBar";
 import { addToShelf, targetShelf, widgetFromField } from "./studio/smart";
 import { endFieldDrag, readDrag } from "./studio/Shelf";
-import { PanelLeftOpen } from "lucide-react";
+import type { TableLayoutChange } from "./tableLayout";
 import { nanoid } from "nanoid";
 import "./studio/studio.css";
 import { useI18n } from "../../hooks/useI18n";
@@ -60,14 +61,18 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   const [dirty, setDirty] = useState(false);
   useUnsavedChanges(tab.id, dirty);
   const [preview, setPreview] = useState(false);
-  const [fieldsOpen, setFieldsOpen] = useState(() => { try { return localStorage.getItem("sonde.studio.fields") !== "0"; } catch { return true; } });
-  const toggleFields = (open: boolean) => { setFieldsOpen(open); try { localStorage.setItem("sonde.studio.fields", open ? "1" : "0"); } catch { /* 只在这次生效 */ } };
+  const [fieldsOpen, setFieldsOpen] = useState(false);
   /** 没选组件时字段面板浏览的数据集;新加的组件也默认用它,点开就能加字段。 */
   const [browseDatasetId, setBrowseDatasetId] = useState<string>();
-  const markDirty = useCallback(() => setDirty(true), []);
+  const editVersion = useRef(0);
+  const markDirty = useCallback(() => {
+    editVersion.current += 1;
+    setDirty(true);
+  }, []);
   const {
     canUndo,
     clearHistory,
+    currentDocument,
     rememberCurrent,
     undo: undoHistory,
     updateDocument,
@@ -146,15 +151,21 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id]);
 
-  // 自动刷新:每 refreshInterval 秒触发一次全量重取(bump runtimeRevision)。
-  useEffect(() => {
-    const seconds = document?.refreshInterval ?? 0;
-    if (!seconds || !active) return;
-    const id = window.setInterval(() => { clearQueryCache(); setRuntimeRevision((value) => value + 1); }, seconds * 1000);
-    return () => window.clearInterval(id);
-  }, [document?.refreshInterval, active]);
+  const refreshDashboard = useCallback(() => {
+    clearQueryCache();
+    setRuntimeRevision(value => value + 1);
+  }, []);
+  useVisibleInterval(refreshDashboard, active && document?.refreshInterval ? document.refreshInterval * 1000 : null);
 
   const selectedWidget = document?.widgets.find((item) => item.id === selectedWidgetId);
+
+  const updateTable = useCallback<TableLayoutChange>((id, patch) => {
+    updateDocument((current) => {
+      const widget = current.widgets.find((w) => w.id === id);
+      if (widget?.type !== "table") return current;
+      return service.patchWidget(current, id, { options: { table: { ...widget.options.table, ...patch } } });
+    });
+  }, [updateDocument]);
 
   const undo = () => {
     if (!undoHistory()) return;
@@ -269,15 +280,24 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   const deleteWidget = (id: string) => updateDocument((current) => service.deleteWidget(current, id));
 
   const save = async () => {
-    if (!document || saving) return;
+    // ⌘S 可能在尺寸输入框仍有焦点时触发，失焦提交后读取最新文档。
+    const snapshot = currentDocument() ?? document;
+    if (!snapshot || saving) return;
+    const savingVersion = editVersion.current;
     setSaving(true);
     try {
-      const next = { ...document, revision: dirty ? document.revision + 1 : document.revision, updatedAt: new Date().toISOString() };
+      const next = {
+        ...snapshot,
+        revision: dirty || snapshot !== document ? snapshot.revision + 1 : snapshot.revision,
+        updatedAt: new Date().toISOString(),
+      };
       const saved = await dashboardRepository.save(next);
-      setDocument(saved);
       setDocuments((items) => items.some((item) => item.id === saved.id)
         ? items.map((item) => item.id === saved.id ? saved : item)
         : [...items, saved]);
+      // 保存期间发生的新编辑仍是未保存状态，不能被较早的响应覆盖。
+      if (savingVersion !== editVersion.current || snapshot.id !== currentDocument()?.id) return;
+      setDocument(saved);
       setDirty(false);
       clearHistory();
       useApp.getState().updateDashboardTab(tab.id, { documentId: saved.id, title: saved.title });
@@ -404,7 +424,12 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName) || (event.target as HTMLElement).isContentEditable;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
-    if (mod && key === "s") { event.preventDefault(); void save(); return; }
+    if (mod && key === "s") {
+      event.preventDefault();
+      if (typing) (event.target as HTMLElement).blur();
+      void save();
+      return;
+    }
     if (typing) return;
     if (mod && key === "z" && !event.shiftKey && !preview) { event.preventDefault(); undo(); }
     else if (mod && key === "e") { event.preventDefault(); setSelectedWidgetId(undefined); setPreview((v) => !v); }
@@ -430,6 +455,8 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
         onSelectDocument={(id) => void selectDocument(id)}
         onNewDocument={() => void newDocument()}
         onDuplicateDocument={() => openDocument({ ...structuredClone(document), id: `dashboard-${nanoid(10)}`, title: `${document.title} 副本`, revision: 1, status: "draft", updatedAt: new Date().toISOString() }, { dirty: true })}
+        fieldsOpen={fieldsOpen}
+        onToggleFields={() => setFieldsOpen((open) => !open)}
         onAddWidget={addWidget}
         onPreview={() => { setSelectedWidgetId(undefined); setPreview((value) => !value); }}
         onUndo={undo}
@@ -458,10 +485,11 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
         onClearDrill={() => setDrill(undefined)}
         onRefresh={() => { clearQueryCache(); setRuntimeRevision((v) => v + 1); }}
       />
-      <div className={`st-body ${!preview && fieldsOpen ? "with-fields" : ""}`}>
-        {!preview && (fieldsOpen
-          ? <FieldPanel widget={selectedWidget} datasetId={browseDatasetId ?? lastDatasetId()} onDataset={setBrowseDatasetId} onChange={updateWidget} onCollapse={() => toggleFields(false)} />
-          : <button type="button" className="st-fields-rail" title="展开字段面板" onClick={() => toggleFields(true)}><PanelLeftOpen size={15} /><span>字段</span></button>)}
+      <div className="st-body">
+        {!preview && fieldsOpen && (
+          <FieldPanel widget={selectedWidget} datasetId={lastDatasetId()} onDataset={setBrowseDatasetId}
+            onChange={updateWidget} onCollapse={() => setFieldsOpen(false)} />
+        )}
         <main className="dash-canvas-shell st-canvas"
           onDragOver={(event) => { if (!preview && event.dataTransfer.types.includes("application/x-sonde-field")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
           onDrop={(event) => { if (!preview) dropField(event); }}>
@@ -472,9 +500,8 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
             } : undefined} />}
           {!preview && document.widgets.length === 0 && (
             <div className="st-canvas-hint">
-              <b>从左边拖一个字段到这里</b>
-              <span>数值会变成指标卡,日期变成趋势线,其它维度变成柱状图 —— 之后随时换类型、加字段。</span>
-              <span>也可以点顶上的「添加组件」先放一个空的。</span>
+              <b>添加第一个组件</b>
+              <span>{fieldsOpen ? "拖动字段到画布即可生成图表" : "点击顶部「添加组件」，或展开「字段」拖到画布"}</span>
             </div>
           )}
           <DashboardCanvas
@@ -491,6 +518,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
             onSelect={(id) => setSelectedWidgetId(id || undefined)}
             onChange={(widget) => updateWidget(widget, false)}
             onInteractionStart={rememberCurrent}
+            onTableChange={updateTable}
             onDelete={deleteWidget}
             onDuplicate={duplicateWidget}
             onToggle={toggleWidget}
@@ -501,7 +529,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
             onDrillTo={drillTo}
           />
         </main>
-        {!preview && <Inspector widget={selectedWidget} scope={document.metricScope ?? defaultMetricScope()} onChange={updateWidget}
+        {!preview && <Inspector widget={selectedWidget} onDataset={setBrowseDatasetId} scope={document.metricScope ?? defaultMetricScope()} onChange={updateWidget}
           onDelete={(id) => { deleteWidget(id); setSelectedWidgetId(undefined); }} />}
       </div>
       {confirmDialog}

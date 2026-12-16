@@ -10,7 +10,14 @@ export interface SessionState {
   dirtyTabs: Record<string, boolean>;
 }
 export function hasRunningTask(tab: WorkspaceTab): boolean {
-  return tab.kind === "query" ? !!(tab.running || tab.savingEdits) : tab.kind === "routine" && !!tab.running;
+  if (tab.kind === "table") return !!tab.savingEdits;
+  if (tab.kind === "query") return !!(tab.running || tab.savingEdits || tab.explaining);
+  return (tab.kind === "routine" || tab.kind === "python") && !!tab.running;
+}
+
+export function needsExitReview(state: SessionState & { autocommit: Record<string, boolean> }): boolean {
+  return Object.values(state.autocommit).includes(false) ||
+    state.tabs.some(tab => isUnsavedTab(tab, state) || hasRunningTask(tab));
 }
 export function isUnsavedTab(tab: WorkspaceTab, state: Pick<SessionState, "savedQueries" | "dirtyTabs">): boolean {
   if (state.dirtyTabs[tab.id]) return true;
@@ -24,7 +31,7 @@ export function workspaceSnapshot(state: SessionState) {
   const tabs = state.tabs.filter(tab => !isUnsavedTab(tab, state)).map(tab => {
     const base = { id: tab.id, kind: tab.kind, title: tab.title, connId: tab.connId, connName: tab.connName, database: tab.database };
     switch (tab.kind) {
-      case "query": return { ...base, savedId: tab.savedId, readOnly: tab.readOnly, view: tab.view, resultHeight: tab.resultHeight };
+      case "query": return { ...base, savedId: tab.savedId, readOnly: tab.readOnly, view: tab.view === "explain" ? "grid" : tab.view, resultHeight: tab.resultHeight };
       case "routine": return { ...base, schema: tab.schema, routineName: tab.routineName, routineKind: tab.routineKind };
       case "table": return { ...base, schema: tab.schema, table: tab.table, objectKind: tab.objectKind };
       case "database": return { ...base, schema: tab.schema };
@@ -46,7 +53,7 @@ export function isWorkspaceSnapshot(value: unknown): boolean {
         !item.id || ids.has(item.id as string) || !optionalString(item.database)) return false;
     ids.add(item.id as string);
     switch (item.kind) {
-      case "query": return (item.readOnly === undefined || typeof item.readOnly === "boolean") && optionalString(item.savedId) && (item.view === undefined || item.view === "grid" || item.view === "chart" || item.view === "structure") &&
+      case "query": return (item.readOnly === undefined || typeof item.readOnly === "boolean") && optionalString(item.savedId) && (item.view === undefined || item.view === "grid" || item.view === "chart" || item.view === "structure" || item.view === "explain") &&
         (item.resultHeight === undefined || typeof item.resultHeight === "number" && Number.isFinite(item.resultHeight));
       case "database": return typeof item.database === "string" && typeof item.schema === "string";
       case "table": return typeof item.database === "string" && typeof item.schema === "string" && typeof item.table === "string" &&

@@ -7,7 +7,6 @@ import { useMetrics } from "../metrics/metricsStore";
 import { useDatasets } from "../datasets/datasetsStore";
 import { useMonitor } from "../monitor/monitorStore";
 import "./assets.css";
-import { useGlassPill } from "../../hooks/useGlassPill";
 
 export type AssetSection = "datasets" | "metrics" | "canvas" | "monitor";
 
@@ -16,11 +15,7 @@ export type AssetSection = "datasets" | "metrics" | "canvas" | "monitor";
  * 随时互跳;每一项旁边写清楚它回答的问题,而不是丢一个术语名词在那。
  * (ETL / 调度 / 血缘图三个中心 2026-10 删掉了:用不上,链路画布单独留下。)
  *
- * **外壳只有一套,而且跨面存活。** 各中心以前各渲染一整个外壳,于是「切一下
- * 面」= 整块浮层拆掉重建:进场动画每次重播(看着就是闪一下才出来),左侧那条玻
- * 璃胶囊也跟着重生,本该从上一项滑到下一项的,变成了瞬移。现在浮层、侧栏、胶囊
- * 由 AssetChromeHost 渲染一次,中心只把自己的标题和内容投进壳里 —— 于是「进场
- * 动画只在真正打开时播」不是一条特判,是结构本身决定的。
+ * AssetChromeHost keeps the shell mounted as the user moves between centers.
  */
 const SECTIONS: { id: AssetSection; label: string; question: string; icon: typeof Boxes }[] = [
   { id: "datasets", label: "数据集", question: "看板的数拿哪张表算", icon: Boxes },
@@ -59,15 +54,10 @@ function AssetChrome({ section, slotRef }: { section: AssetSection; slotRef: (no
     dismissRef.current = dismiss;
     return () => { dismissRef.current = closeAssets; };
   }, [dismiss, dismissRef]);
-  /* 侧栏那条竖排导航跟工作区标签栏共用同一块玻璃胶囊 —— 同一套动作,
-     用户在两个地方看到的是一件东西,而不是两种各自发明的高亮。 */
-  const { trackProps, pillProps } = useGlassPill(section);
-
   return (
     <div ref={ref} inert={closing} className="asset-overlay" role="dialog" aria-modal="true" aria-label="数据资产" onMouseDown={dismiss}>
       <div className="asset-panel" onMouseDown={(e) => e.stopPropagation()}>
-        <nav className="asset-rail pill-track" {...trackProps}>
-          <span {...pillProps} />
+        <nav className="asset-rail" aria-label="数据资产">
           <div className="asset-brand">
             <Boxes size={16} />
             <span>数据资产</span>
@@ -77,7 +67,7 @@ function AssetChrome({ section, slotRef }: { section: AssetSection; slotRef: (no
             return (
               <button
                 key={s.id}
-                data-pill={s.id}
+                aria-current={s.id === section ? "page" : undefined}
                 className={`asset-nav ${s.id === section ? "on" : ""}`}
                 onClick={() => openAsset(s.id)}
               >

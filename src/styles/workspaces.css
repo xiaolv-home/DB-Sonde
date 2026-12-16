@@ -102,37 +102,49 @@
 }
 .object-grid {
   width: 100%;
-  min-width: 780px;
+  min-width: 640px;
   border-collapse: separate;
   border-spacing: 0;
-  font-size: 15px;
+  background: var(--surface);
+  font-size: var(--size-ui);
   user-select: text;
 }
+/* 原生自动列宽会随视口里的长名称来回变化。仅固定对象浏览器的列布局。 */
+.browser-objects { table-layout: fixed; min-width: 820px; }
+.browser-objects th:nth-child(1) { width: 28%; }
+.browser-objects th:nth-child(2) { width: 12%; }
+.browser-objects th:nth-child(3) { width: 17%; }
+.browser-objects th:nth-child(4) { width: 14%; }
+.browser-objects th:nth-child(5) { width: 12%; }
+.browser-objects .object-spacer { padding: 0; border: 0; }
+.browser-objects tr:has(.object-spacer) { pointer-events: none; }
+.browser-objects th { overflow: hidden; }
 .object-grid th {
   position: sticky;
   top: 0;
   z-index: 2;
-  height: 31px;
-  padding: 0 10px;
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border-2);
-  background: var(--surface-2);
+  height: 32px;
+  padding: 0 11px;
+  border-right: 1px solid var(--divider);
+  border-bottom: 1px solid var(--divider);
+  background: var(--gutter);
   color: var(--text-2);
   text-align: left;
   font-weight: 650;
   white-space: nowrap;
 }
 .object-grid td {
-  height: 29px;
+  height: 30px;
   max-width: 420px;
-  padding: 0 10px;
-  border-right: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
+  padding: 0 11px;
+  border-right: 1px solid var(--grid-line);
+  border-bottom: 1px solid var(--grid-line);
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.object-grid tbody tr:nth-child(even) { background: var(--row-alt); }
 .object-grid tbody tr:hover td { background: var(--surface-2); }
 .object-grid tbody tr.openable { cursor: default; }
 .object-grid .object-name { color: var(--text); font-family: var(--mono); }
@@ -140,7 +152,7 @@
 .object-grid .numeric { text-align: right; font-variant-numeric: tabular-nums; }
 .object-grid th.sortable { cursor: default; user-select: none; }
 .object-grid th.sortable:hover { color: var(--text); }
-.object-grid th.sortable.sorted { color: var(--accent); }
+.object-grid th.sortable.sorted { color: var(--accent); background: var(--accent-soft); }
 .object-grid th .th-inner { display: inline-flex; align-items: center; gap: 4px; vertical-align: middle; }
 
 /* ---- process management (进程管理) ---- */
@@ -164,6 +176,8 @@
 }
 .proc-bar {
   flex: 0 0 auto;
+  flex-wrap: wrap;
+  background: var(--surface);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -171,7 +185,10 @@
   border-bottom: 1px solid var(--border);
 }
 .proc-count {
-  font-weight: 650;
+  flex: none;
+  font-size: var(--size-ui);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
 }
 .proc-hint {
   font-size: 12px;
@@ -184,6 +201,18 @@
   font-size: 12px;
   color: var(--text-2);
   cursor: default;
+}
+.proc-grid .btn.danger {
+  color: var(--red);
+  border-color: transparent;
+  background: transparent;
+}
+/* 短轮询立即禁用操作,延迟变灰避免整列按钮反复明灭。 */
+.proc-panel[aria-busy="true"] .btn.danger:disabled {
+  transition: opacity var(--dur-1) var(--ease) 150ms;
+}
+.proc-grid .btn.danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 12%, var(--surface));
 }
 .proc-grid .proc-user {
   font-weight: 600;
@@ -369,482 +398,3 @@
 }
 .data-edit-hint span { margin-left: auto; }
 .inspector-grid { position: absolute; inset: 30px 0 0; }
-
-/* ---- table inspector: compact header + horizontal tabs, max content ---- */
-/* 表检查器的顶栏:标题 + 分区标签 + 行数大小 + 操作,一行。 */
-.ti-bar {
-  height: 40px;
-  flex: 0 0 40px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 0 8px 0 12px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-  min-width: 0;
-}
-.ti-bar .table-title-icon { width: 24px; height: 24px; flex: 0 0 24px; border-radius: 6px; }
-/* 标题先让:注释先省略,表名最后才省略 */
-.ti-bar-title {
-  flex: 0 1 auto;
-  min-width: 60px;
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  overflow: hidden;
-  white-space: nowrap;
-}
-.ti-bar-title strong {
-  font-size: 15.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  /* 不参与收缩(小数像素的收缩也会冒出省略号),真放不下时由 max-width 截断 */
-  flex: 0 0 auto;
-  max-width: 100%;
-}
-.ti-bar-title .muted {
-  font-size: 13px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  flex: 0 1000 auto;
-  min-width: 0;
-}
-.ti-bar-tabs {
-  flex: 0 0 auto;
-  display: flex;
-  align-items: stretch;
-  align-self: stretch;
-  gap: 1px;
-}
-.ti-bar-tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  margin: 7px 0;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-3);
-  font-size: 14px;
-  font-weight: 550;
-  white-space: nowrap;
-  cursor: default;
-  position: relative;
-  z-index: 1;
-  transition: color var(--dur-1) var(--ease);
-}
-.ti-bar-tabs button:hover { color: var(--text-2); }
-.ti-bar-tabs button.on { color: var(--text); }
-.ti-bar-tabs button b {
-  color: var(--text-3);
-  font-weight: 600;
-  font-size: 12px;
-  background: var(--surface-2);
-  padding: 0 5px;
-  border-radius: 8px;
-}
-.ti-bar-tabs button.on b { color: var(--accent); background: var(--accent-soft); }
-.ti-bar-stats {
-  flex: 0 0 auto;
-  color: var(--text-3);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  cursor: help;
-}
-.ti-bar-stats i { font-style: normal; margin: 0 5px; opacity: 0.6; }
-.ti-bar .btn.sm, .ti-bar .icon-btn { flex: 0 0 auto; }
-/* 窄的时候按顺序让位:先把分区标签的字收成图标(鼠标停上去有名字),
-   再收 AI 的字,最后才藏行数/大小(提示和「属性」里都还有)。表名始终在。 */
-.ti-bar { container-type: inline-size; }
-@container (max-width: 860px) {
-  .ti-bar-tabs button > span { display: none; }
-  .ti-bar-tabs button { padding: 0 8px; }
-}
-@container (max-width: 700px) {
-  .ti-bar-ai-label { display: none; }
-  .ti-bar-title .muted { display: none; }
-}
-@container (max-width: 560px) {
-  .ti-bar-stats { display: none; }
-}
-
-.ti-header {
-  min-height: 48px;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 14px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
-.ti-title {
-  min-width: 0;
-}
-.ti-title strong {
-  font-size: 17px;
-}
-.ti-title .muted {
-  font-size: 14px;
-  margin-top: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 46vw;
-}
-.ti-meta {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  overflow: hidden;
-}
-.ti-chip {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  padding: 3px 9px;
-  border-radius: 7px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--text);
-  font-size: 15px;
-  white-space: nowrap;
-}
-.ti-chip b {
-  color: var(--text-3);
-  font-weight: 600;
-  font-size: 12.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-}
-.ti-tabs {
-  min-height: 34px;
-  flex: 0 0 auto;
-  display: flex;
-  align-items: stretch;
-  gap: 2px;
-  padding: 0 8px;
-  background: var(--header);
-  border-bottom: 1px solid var(--border);
-}
-/* 底下那条 2px 线换成玻璃胶囊。线只能标"当前在哪",
-   胶囊还能顺带把"你正指着哪"也说清楚,而且是同一块东西滑过去。 */
-.ti-tabs button {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin: 4px 0;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-3);
-  font-size: 15.5px;
-  font-weight: 550;
-  cursor: default;
-  position: relative;   /* 压在胶囊上面 */
-  z-index: 1;
-  transition: color var(--dur-1) var(--ease);
-}
-.ti-tabs button:hover {
-  color: var(--text-2);
-}
-.ti-tabs button.on {
-  color: var(--text);
-}
-/* 这排的胶囊按按钮的圆角走 */
-.ti-tabs .pill {
-  border-radius: 999px;
-}
-.ti-tabs button b {
-  color: var(--text-3);
-  font-weight: 600;
-  font-size: 13px;
-  background: var(--surface-2);
-  padding: 1px 6px;
-  border-radius: 9px;
-}
-.ti-tabs button.on b {
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-.ti-filter {
-  margin-left: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-3);
-  padding-right: 4px;
-}
-.ti-filter input {
-  height: 26px;
-  width: 200px;
-  border: 1px solid var(--border-2);
-  border-radius: 7px;
-  background: var(--surface-2);
-  color: var(--text);
-  padding: 0 9px;
-  font-size: 15px;
-  outline: none;
-  user-select: text;
-}
-.ti-filter input:focus {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.object-content {
-  flex: 1;
-}
-
-/* ---- data browser: toolbar, sortable headers, paging ---- */
-.data-panel {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-}
-.data-toolbar {
-  height: 36px;
-  flex: 0 0 36px;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 0 10px;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-.data-where {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: 1 1 auto;   /* 撑满到分页前面,长条件也看得全 */
-  min-width: 160px;
-  height: 26px;
-  padding: 0 4px 0 9px;
-  border: 1px solid var(--border-2);
-  border-radius: 7px;
-  background: var(--surface-2);
-  color: var(--text-3);
-}
-.data-where:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.data-where input {
-  flex: 1;
-  min-width: 0;
-  height: 100%;
-  border: 0;
-  background: transparent;
-  outline: none;
-  color: var(--text);
-  font-family: var(--mono);
-  font-size: 15px;
-  user-select: text;
-}
-.data-where input::placeholder {
-  color: var(--text-3);
-  font-family: var(--sans);
-}
-.data-where .icon-btn {
-  width: 20px;
-  height: 20px;
-}
-.data-hint-icon {
-  display: inline-grid;
-  place-items: center;
-  color: var(--text-3);
-  cursor: help;
-}
-.data-hint-icon:hover { color: var(--text-2); }
-.data-pagesize {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-3);
-  font-size: 14.5px;
-  white-space: nowrap;
-}
-.data-pagesize select {
-  height: 24px;
-  border: 1px solid var(--border-2);
-  border-radius: 6px;
-  background: var(--surface-2);
-  color: var(--text);
-  font: inherit;
-  font-size: 15px;
-  padding: 0 4px;
-  outline: none;
-}
-.data-export {
-  flex: none;
-}
-.data-rowcount {
-  font-size: 14.5px;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.data-grid-area {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-}
-
-/* selectable column headers (click selects the column) */
-.gh-cell.selectable:hover {
-  background: var(--surface-3);
-}
-/* 表头悬停提示:立刻出,不等系统 title 的延迟。注释在上、列名·类型在下。 */
-.gh-tip {
-  position: fixed;
-  z-index: 900;
-  max-width: 320px;
-  padding: 6px 10px;
-  border: 1px solid var(--border-2);
-  border-radius: 7px;
-  background: var(--surface);
-  box-shadow: 0 8px 24px -10px rgba(0, 0, 0, 0.5);
-  pointer-events: none;
-  line-height: 1.45;
-}
-.gh-tip-comment { font-size: 13.5px; font-weight: 600; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
-.gh-tip-meta { font-size: 12px; color: var(--text-3); font-family: var(--mono); overflow-wrap: anywhere; }
-.gh-cell .gh-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.gh-cell .gh-type {
-  flex: 0 0 auto;
-}
-.gh-cell.sorted {
-  color: var(--text);
-}
-.gh-cell.colsel {
-  background: var(--accent-soft);
-  color: var(--text);
-}
-.gh-sort {
-  flex: 0 0 auto;
-  color: var(--accent);
-  display: inline-flex;
-  align-items: center;
-  gap: 1px;
-}
-.gh-sort b {
-  min-width: 12px;
-  height: 14px;
-  padding: 0 2px;
-  border-radius: 4px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  font: 700 10px/14px var(--font-sans);
-  text-align: center;
-}
-
-/* infinite-scroll "loading more" pill */
-.grid-loadmore {
-  position: absolute;
-  bottom: 12px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 5;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 12px;
-  border-radius: 20px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-2);
-  box-shadow: var(--shadow-sm);
-  color: var(--text-2);
-  font-size: 14.5px;
-}
-.grid-refreshing,
-.grid-refresh-error {
-  position: absolute;
-  top: 10px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 8;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  max-width: min(620px, calc(100% - 32px));
-  padding: 6px 12px;
-  border: 1px solid var(--border-2);
-  border-radius: 18px;
-  background: color-mix(in srgb, var(--surface-3) 94%, transparent);
-  box-shadow: var(--shadow-sm);
-  color: var(--text-2);
-  font-size: 13px;
-  white-space: nowrap;
-  pointer-events: none;
-}
-.grid-refresh-error {
-  border-color: color-mix(in srgb, var(--red) 45%, var(--border-2));
-  color: var(--red);
-  white-space: normal;
-}
-
-@media (max-width: 800px) {
-  .object-layout { grid-template-columns: 154px minmax(0, 1fr); }
-  .property-cards { grid-template-columns: 1fr; }
-  .property-cards > div.full { grid-column: auto; }
-  .object-summary { display: none; }
-}
-
-.routine-workspace { display:flex; flex:1; flex-direction:column; min-width:0; min-height:0; height:100%; }
-.routine-heading { display:flex; gap:12px; align-items:center; padding:16px; border-bottom:1px solid var(--border); }
-.routine-heading small { display:block; color:var(--text-3); margin-top:4px; }
-.routine-heading .btn { margin-left:auto; }
-.routine-parameters { padding:12px 20px; max-height:45%; overflow:auto; }
-.routine-parameters table { width:100%; border-collapse:collapse; text-align:left; }
-.routine-parameters td,.routine-parameters th { padding:7px 12px; border-bottom:1px solid var(--border); }
-.routine-parameters th { color:var(--text-3); font-weight:500; }
-.routine-parameters pre { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; }
-.routine-parameters details { margin-top:12px; }
-.routine-input { display:flex; align-items:center; gap:12px; }
-.routine-input .input { flex:1; min-width:100px; }
-.routine-input label { display:flex; align-items:center; gap:4px; }
-.routine-results-tabs { display:flex; gap:6px; align-items:center; padding:7px 12px; border-bottom:1px solid var(--border); flex-wrap:wrap; }
-.routine-results-tabs span { margin-left:auto; color:var(--text-3); }
-.routine-result { flex:1; min-height:0; overflow:hidden; display:flex; flex-direction:column; position:relative; }
-.routine-running { margin:auto; display:flex; flex-direction:column; gap:12px; align-items:center; }
-.routine-running span { color:var(--text-3); }
-.routine-error { padding:12px 20px; color:var(--red); white-space:pre-wrap; }
-
-/* 一部分元数据没取到 —— 不是整页失败,所以不能画成红色报错 */
-.object-notice {
-  margin: 10px 14px;
-  padding: 9px 12px;
-  border: 1px solid color-mix(in srgb, var(--amber) 55%, var(--border));
-  border-left-width: 3px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--amber) 7%, transparent);
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 1.75;
-  white-space: pre-wrap;
-}
-
-/* ---- 表结构页:双击改注释 / 数据类型 ---- */
-.struct-editable { display: block; min-width: 2em; cursor: text; border-radius: 4px; }
-.struct-editable:hover { background: var(--surface-2); box-shadow: 0 0 0 3px var(--surface-2); }
-.struct-edit-input { width: 100%; min-width: 140px; box-sizing: border-box; height: 26px; padding: 2px 6px; font-size: 13px; }
-.struct-edit-input.mono { font-family: var(--mono); }
-.struct-type-modal { width: min(560px, 92vw); }
-.struct-type-body { display: grid; gap: 10px; }
-.struct-type-body p { margin: 0; line-height: 1.6; }
-.struct-checking, .struct-good, .struct-bad, .struct-warn { display: flex; align-items: flex-start; gap: 6px; }
-.struct-checking svg, .struct-good svg, .struct-bad svg { flex: none; margin-top: 4px; }
-.struct-good { color: var(--green); }
-.struct-bad { color: var(--red); }
-.struct-warn { color: var(--amber); }
-.struct-samples { width: 100%; border-collapse: collapse; font-size: 12.5px; }
-.struct-samples th, .struct-samples td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; }
-.struct-samples th { color: var(--text-3); font-weight: 500; }
-.struct-samples td.mono { font-family: var(--mono); overflow-wrap: anywhere; }

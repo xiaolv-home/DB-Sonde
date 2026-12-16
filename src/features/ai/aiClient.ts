@@ -27,7 +27,7 @@ function resolveEndpoint(config: AiConfig): Endpoint {
     return { kind: "http", url: config.builtin.baseUrl, model: config.builtin.model };
   }
   if (config.provider === "local") {
-    return { kind: "http", url: config.local.baseUrl, model: config.local.model };
+    return { kind: "http", url: config.local.baseUrl, model: config.local.model, apiKey: config.local.apiKey };
   }
   return { kind: "http", url: config.cloud.baseUrl, model: config.cloud.model, apiKey: config.cloud.apiKey };
 }
@@ -138,8 +138,7 @@ export function streamChat(config: AiConfig, messages: ChatMessage[], cb: Stream
   const controller = new AbortController();
   const url = endpoint.url.replace(/\/$/, "") + "/chat/completions";
   const headers: Record<string, string> = { "Content-Type": "application/json" };
-  // Local and built-in servers have no cloud key. Browser previews (no vault)
-  // still send a key the user typed into this page; the desktop app does not.
+  // Desktop requests use the native vault. Browser previews use their in-memory key.
   if (!inTauri && endpoint.apiKey) headers.Authorization = `Bearer ${endpoint.apiKey}`;
 
   (async () => {

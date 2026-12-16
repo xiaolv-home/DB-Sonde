@@ -9,7 +9,7 @@
 import { useState } from "react";
 import {
   CalendarRange, Check, ChevronDown, Copy, Download, Eye, FileDown, FileUp, Filter, Globe, LayoutDashboard, Link2,
-  Loader2, MoreHorizontal, Pencil, Plus, RefreshCw, RotateCcw, Save, Timer, Trash2, Undo2, X,
+  Loader2, MoreHorizontal, PanelLeft, Pencil, Plus, RefreshCw, RotateCcw, Save, Timer, Trash2, Undo2, X,
 } from "lucide-react";
 import { useI18n } from "../../../hooks/useI18n";
 import { useDatasets } from "../../datasets/datasetsStore";
@@ -50,7 +50,7 @@ function AddMenu({ anchor, onClose, onPick }: { anchor: HTMLElement; onClose: ()
           </section>
         ))}
       </div>
-      <p className="st-foot-note">{hover ? <><b>{hover.label}</b> · {hover.hint}</> : "也可以直接从左边把字段拖到画布上。"}</p>
+      <p className="st-foot-note">{hover ? <><b>{hover.label}</b> · {hover.hint}</> : "展开「字段」后，也可以把字段拖到画布上。"}</p>
     </Pop>
   );
 }
@@ -70,6 +70,8 @@ export function TopBar(p: {
   onSelectDocument: (id: string) => void;
   onNewDocument: () => void;
   onDuplicateDocument: () => void;
+  fieldsOpen: boolean;
+  onToggleFields: () => void;
   onAddWidget: (type: DashboardWidgetType) => void;
   onPreview: () => void;
   onUndo: () => void;
@@ -98,6 +100,12 @@ export function TopBar(p: {
       {!p.preview && (
         <button type="button" className={`btn sm st-add ${add ? "on" : ""}`} onClick={(e) => setAdd(add ? null : e.currentTarget)}>
           <Plus size={14} />添加组件
+        </button>
+      )}
+      {!p.preview && (
+        <button type="button" className="btn sm st-show-fields" aria-pressed={p.fieldsOpen}
+          title="浏览数据集，拖动字段到画布或组件" onClick={p.onToggleFields}>
+          <PanelLeft size={14} />字段
         </button>
       )}
       <span className="toolbar-spacer" />

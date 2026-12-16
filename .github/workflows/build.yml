@@ -67,6 +67,10 @@ jobs:
         if: matrix.target != 'x86_64-apple-darwin'
         run: npm run check
 
+      - name: macOS WebKit 与 PostgreSQL 回归
+        if: matrix.target == 'aarch64-apple-darwin'
+        run: npm run check:desktop
+
       - name: Rust Clippy 静态检查
         if: matrix.target == 'aarch64-apple-darwin'
         run: cargo clippy --manifest-path src-tauri/Cargo.toml --lib -- -D warnings

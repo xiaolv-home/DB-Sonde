@@ -3,6 +3,9 @@ import assert from "node:assert/strict";
 import { loadSrc } from "./lib/load-src.mjs";
 
 const m = loadSrc("dashboard-core", {
+  "src/features/dashboard/tableLayout.ts": "{ tableLayout }",
+  "src/features/dashboard/columnWindow.ts": "{ columnWindow }",
+  "src/features/dashboard/pivot.ts": "{ buildPivot }",
   "src/features/dashboard/semantic.ts": "{ semanticDataset, compileSemanticDataset, resolveSemanticDocument }",
   "src/features/dashboard/domain.ts": "{ normalizeDashboard, placeWidgetNear }",
   "src/lib/sql.ts": "{ buildDataQuery }",
@@ -43,6 +46,33 @@ const normalizedTable = normalizeDashboard({ schemaVersion: 3, id: "d", widgets:
 assert.deepEqual(normalizedTable.widgets[0].bindings.dimensions, ["day", "region", "store", "channel"]);
 assert.equal(normalizedTable.widgets[0].bindings.metricIds.length, 12);
 assert.deepEqual(normalizedTable.widgets[0].bindings.secondaryMetricIds, []);
+// 三层表头，两个冻结行维度，虚拟窗口从一组指标的中间开始。
+{
+  const dims = ["area", "store", "year", "month"].map(key => ({ kind: "dim", key }));
+  const metrics = ["orders", "sales"].map(key => ({ kind: "metric", key }));
+  const options = {
+    layout: "pivot", freezeHeader: false, freezeDimensions: true, dimensionPlacements: { year: "column", month: "column" },
+    density: "compact", cellPadding: 5, headerHeight: 42, rowHeight: 29, metricWidth: 115,
+  };
+  const records = Array.from({length: 60}, (_, i) => ({ area: "a", store: "b", year: 2021 + Math.floor(i / 12), month: i % 12 + 1 }));
+  const { columns } = m.buildPivot(records, dims, metrics, options);
+  options.columnWidths = { area: 126, store: 204, [columns[3].key]: 175 };
+  const doc = dash.patchWidget(normalizedTable, normalizedTable.widgets[0].id, { options: { table: options } });
+  const saved = normalizeDashboard(JSON.parse(JSON.stringify(doc))).widgets[0].options.table;
+  assert.deepEqual(saved, options);
+  const { widths, width, offsets } = m.tableLayout.layout(columns, saved, 780);
+  assert.deepEqual(offsets, [0, 126]);
+  assert.deepEqual(widths.slice(0, 5), [126, 204, 115, 175, 115]);
+  const win = m.columnWindow(widths, offsets.length, 3670, 780);
+  assert(win.padLeft > 0 && win.padRight > 0 && win.from > 2 && win.to < columns.length);
+  assert.equal(330 + win.padLeft + widths.slice(win.from, win.to).reduce((a, b) => a + b) + win.padRight, width);
+  assert.deepEqual(m.tableLayout.layout(columns, { ...saved, freezeDimensions: false }, 780).offsets, []);
+  assert.deepEqual(m.tableLayout.layout(columns, saved, 300).offsets, [0]);
+  assert.deepEqual(m.tableLayout.layout(columns.slice(0, 3), { columnWidths: { store: 145 } }, 701).widths, [288, 145, 268]);
+  assert.deepEqual(m.tableLayout.spacing(saved), { headerHeight: 42, rowHeight: 29, cellPadding: 5, dimensionWidth: 150, metricWidth: 115 });
+  assert.equal(m.tableLayout.spacing({ density: "relaxed" }).rowHeight, 40);
+  assert.equal(m.tableLayout.spacing({ rowHeight: -3 }).rowHeight, 20);
+}
 const normalizedLine = normalizeDashboard({ schemaVersion: 3, id: "l", widgets: [{ ...bar, type: "line", bindings: { ...bar.bindings, dimensions: ["day", "region"], seriesDimension: "store" } }] });
 assert.deepEqual(normalizedLine.widgets[0].bindings.dimensions, ["day"]);
 assert.equal(normalizedLine.widgets[0].bindings.seriesDimension, "store");

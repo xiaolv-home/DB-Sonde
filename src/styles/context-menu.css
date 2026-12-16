@@ -1,0 +1,54 @@
+/* Shared menus for SQL, results, connections, and workspace tabs. */
+.ctx-backdrop { position: fixed; inset: 0; z-index: 150; }
+.ctx-menu {
+  position: fixed;
+  z-index: 151;
+  min-width: min(186px, calc(100vw - 16px));
+  max-width: min(320px, calc(100vw - 16px));
+  padding: 4px;
+  background: var(--popover);
+  border: 1px solid var(--divider);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow-sm);
+}
+.ctx-menu.wide { min-width: min(238px, calc(100vw - 16px)); }
+.ctx-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font-size: var(--size-ui);
+  line-height: 1.35;
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: default;
+}
+.ctx-item > svg { flex: none; }
+.ctx-item:is(:hover, :focus-visible):not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+.ctx-item.danger:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--red) 10%, var(--popover));
+  color: var(--red);
+}
+.ctx-item:disabled { opacity: .55; }
+.ctx-sep { height: 1px; margin: 4px; background: var(--divider); }
+.ctx-head, .ctx-group { color: var(--text-3); line-height: 1.35; }
+.ctx-head {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--divider);
+  margin-bottom: 4px;
+  font-size: var(--size-ui);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ctx-group { padding: 5px 8px 2px; font-size: var(--size-meta); font-weight: 600; }

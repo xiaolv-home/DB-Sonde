@@ -5,49 +5,46 @@
   flex: 0 0 auto;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
+  background: var(--rail);
+  container: app-sidebar / inline-size;
   border-right: 1px solid var(--divider);
   min-width: 0;
 }
 
-/* three-section switcher: 连接 / 编辑器 / 文件 */
+/* Sidebar section labels take priority over counts in compact windows. */
 .side-tabs {
-  flex: 0 0 auto;
+  flex: 0 0 var(--chrome-tab-height);
   display: flex;
-  padding: 6px 6px 0;
-  gap: 3px;
-  border-bottom: 1px solid var(--border);
+  align-items: center;
+  gap: 2px;
+  padding: 0 7px;
+  border-bottom: 1px solid var(--divider);
 }
 .side-tab {
-  /* 按内容分宽度:等分的话带数字角标的那个会把字挤成「编…」 */
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 6px;
-  border: 0;
-  border-bottom: 2px solid transparent;
-  border-radius: 7px 7px 0 0;
+  gap: 4px;
+  height: 28px;
+  padding: 0 3px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-3);
-  font-size: 12.5px;
+  color: var(--text-2);
+  font-size: var(--size-ui);
   cursor: default;
-}
-.side-tab {
+  font-weight: 550;
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
-.side-tab:hover {
-  transition-duration: var(--dur-0);
-  background: var(--surface-2);
-  color: var(--text-2);
-}
+.side-tab > svg { flex: none; }
+.sidebar:lang(en) .side-tab { flex-basis: auto; }
+.side-tab:hover { background: var(--surface-2); color: var(--text); }
 .side-tab.on {
   color: var(--accent);
-  border-bottom-color: var(--accent);
-  background: var(--accent-soft);
+  border-color: var(--divider);
+  background: var(--surface);
 }
 .side-tab .st-label {
   white-space: nowrap;
@@ -55,19 +52,38 @@
   text-overflow: ellipsis;
 }
 .side-tab .st-badge {
-  flex: 0 0 auto;
-  font-size: 10.5px;
-  line-height: 15px;
-  min-width: 15px;
-  text-align: center;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: var(--surface-3);
+  flex: none;
+  font-size: var(--size-meta);
   color: var(--text-3);
+  font-variant-numeric: tabular-nums;
 }
-.side-tab.on .st-badge {
-  background: var(--accent);
-  color: var(--accent-ink);
+@container app-sidebar (max-width: 252px) {
+  .side-tab { flex-basis: auto; font-size: 12px; }
+  .side-tab .st-badge { display: none; }
+  .sidebar:lang(en) .side-tab > svg { display: none; }
+}
+
+.sidebar-head {
+  flex: 0 0 39px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 8px 0 13px;
+  border-bottom: 1px solid var(--divider);
+}
+.sidebar-head .title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--size-ui);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tree {
+  flex: 1;
+  overflow: auto;
+  padding: 5px 0 20px;
 }
 .side-body {
   flex: 1;
@@ -78,6 +94,7 @@
 }
 .side-body > .tree {
   overflow: visible;
+  overflow-anchor: none;
 }
 .side-empty {
   padding: 22px 16px;
@@ -105,7 +122,7 @@
   gap: 8px;
   height: 30px;
   padding: 0 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   cursor: default;
 }
 .el-row:hover {
@@ -141,7 +158,8 @@
 }
 .el-close {
   flex: 0 0 auto;
-  display: none;
+  display: inline-flex;
+  opacity: 0;
   align-items: center;
   border: 0;
   background: transparent;
@@ -150,9 +168,7 @@
   padding: 3px;
   cursor: default;
 }
-.el-row:hover .el-close {
-  display: inline-flex;
-}
+.el-row:is(:hover, :focus-within) .el-close { opacity: 1; }
 .el-close:hover {
   background: var(--red);
   color: var(--red-ink);
@@ -238,7 +254,7 @@
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   cursor: default;
 }
 .sq-row:hover {
@@ -258,7 +274,10 @@
 }
 .sq-act,
 .sq-del {
-  display: none;
+  display: inline-flex;
+  flex: none;
+  opacity: 0;
+  pointer-events: none;
   border: 0;
   background: transparent;
   color: var(--text-3);
@@ -266,9 +285,9 @@
   padding: 2px;
   border-radius: 4px;
 }
-.sq-row:hover .sq-act,
-.sq-row:hover .sq-del {
-  display: inline-flex;
+.sq-row:is(:hover, :focus-within) :is(.sq-act, .sq-del) {
+  opacity: 1;
+  pointer-events: auto;
 }
 .sq-act:hover {
   color: var(--text);
@@ -297,28 +316,21 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 26px;
-  padding-right: 10px;
+  height: var(--tree-row-height);
+  padding-right: 7px;
   cursor: default;
   position: relative;
   white-space: nowrap;
-  transition: background var(--dur-1) var(--ease);
+  transition: none;
 }
 .node:hover {
   background: var(--surface-2);
 }
 .node.selected {
   background: var(--accent-soft);
+  color: var(--text);
 }
-.node.selected::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: var(--accent);
-}
+.node.selected .label { color: var(--accent); }
 .node .twisty {
   width: 16px;
   height: 16px;
@@ -351,39 +363,46 @@
 .node.function .nicon { color: var(--c-function); }
 .node.column .nicon { color: var(--text-3); }
 .node .label {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 15.5px;
+  font-size: var(--size-ui);
 }
 .node .detail {
   color: var(--text-3);
-  font-size: 14px;
+  font-size: var(--size-meta);
   margin-left: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.node .spin {
-  margin-left: auto;
-  color: var(--text-3);
+/* 加载指示留在图标位,避免展开时多插一行、长名称被挤短。 */
+.node .nicon > * { grid-area: 1 / 1; }
+.node-busy {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+  background: var(--rail);
 }
-.node.conn .label {
+.node:hover .node-busy { background: var(--surface-2); }
+.node.selected .node-busy { background: var(--accent-soft); }
+.node.connection .label {
   font-weight: 600;
 }
 .node .dot {
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
-  flex: 0 0 7px;
+  flex: 0 0 6px;
   background: var(--text-3);
 }
 .node .dot.on {
   background: var(--green);
-  /* currentColor 给 .breathe-glow 的辉光用 */
   color: var(--green);
   transition: background var(--dur-2) var(--ease);
 }
-/* 连接中:黄色 + 呼吸。连上之后停下来,变成稳定的绿色 ——
-   「在动」和「已经好了」要一眼分得出。 */
+/* The connection icon indicates work in progress; the dot stays steady. */
 .node .dot.connecting {
   background: var(--amber);
   color: var(--amber);
@@ -393,15 +412,16 @@
   margin-left: 4px;
 }
 .row-action {
-  display: none;
-  place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 5px;
-  color: var(--text-3);
-}
-.node:hover .row-action {
   display: grid;
+  place-items: center;
+  flex: 0 0 22px;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  visibility: hidden;
+}
+.node:is(:hover, :focus-within) .row-action {
+  visibility: visible;
 }
 .row-action:hover {
   background: var(--surface-3);

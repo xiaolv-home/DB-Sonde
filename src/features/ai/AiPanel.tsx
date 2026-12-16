@@ -107,7 +107,7 @@ export default function AiPanel() {
       sql: compileMetric(m, {}, (id) => metricList.find((x) => x.id === id)).sql,
     }));
     const tableContext = buildTableContext(useAi.getState().focusEntity, question);
-    const payload = buildMessages(kind, relevant, history, question, metricHints, tableContext);
+    const payload = buildMessages(kind, relevant, history, question, metricHints, tableContext, config.instructions?.chat);
 
     setMessages((prev) => [...prev, { role: "user", content: question }, { role: "assistant", content: "" }]);
     setStreaming(true);

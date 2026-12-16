@@ -4,8 +4,8 @@
   min-width: 0;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
-  border-left: 1px solid var(--border);
+  background: var(--rail);
+  border-left: 1px solid var(--divider);
   min-height: 0;
 }
 .ai-head {
@@ -15,14 +15,15 @@
   align-items: center;
   gap: 6px;
   padding: 0 8px 0 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--divider);
+  background: var(--header);
 }
 .ai-title {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   font-weight: 650;
-  font-size: 15px;
+  font-size: var(--size-ui);
 }
 .ai-title svg {
   color: var(--accent);
@@ -42,7 +43,7 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-2);
   cursor: default;
@@ -317,7 +318,7 @@
   height: 38px;
   border: 1px solid var(--accent-2);
   border-radius: 9px;
-  background: linear-gradient(180deg, var(--accent), var(--accent-2));
+  background: var(--accent);
   color: var(--accent-ink);
   cursor: default;
 }
@@ -341,71 +342,19 @@
 }
 
 /* ---- SQL editor right-click menu (Run selected + AI submenu) ---- */
-.editor-ctx-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 300;
-}
-.editor-ctx {
-  position: fixed;
-  z-index: 301;
-  min-width: 200px;
-  padding: 5px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-2);
-  border-radius: 9px;
-  box-shadow: var(--shadow);
-}
-.ectx-item {
-  position: relative;
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  width: 100%;
-  height: 31px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--text);
-  font-size: 13px;
-  text-align: left;
-  cursor: default;
-}
-.ectx-item:hover:not(:disabled) {
-  background: var(--accent);
-  color: var(--accent-ink);
-}
-.ectx-item:disabled {
-  color: var(--text-3);
-}
-.ectx-caret {
-  margin-left: auto;
-  opacity: 0.7;
-}
-.ectx-sep {
-  height: 1px;
-  margin: 5px 6px;
-  background: var(--border);
-}
-.ectx-item.has-sub .ectx-submenu {
+.ctx-backdrop.editor-ctx-backdrop { z-index: 300; }
+.ctx-menu.editor-ctx { z-index: 301; }
+.editor-ctx .has-sub { position: relative; }
+.ectx-caret { margin-left: auto; opacity: .7; }
+.editor-ctx .ectx-submenu {
   display: none;
   position: absolute;
   left: calc(100% - 6px);
   top: -6px;
-  min-width: 172px;
-  padding: 5px;
-  background: var(--surface-3);
-  border: 1px solid var(--border-2);
-  border-radius: 9px;
-  box-shadow: var(--shadow);
 }
-.ectx-item.has-sub:hover .ectx-submenu {
-  display: block;
-}
-/* 右边 / 下面放不下时由 EditorContextMenu 量过后加上 */
-.ectx-item.has-sub.flip-x .ectx-submenu { left: auto; right: calc(100% - 6px); }
-.ectx-item.has-sub.flip-y .ectx-submenu { top: auto; bottom: -6px; }
+.editor-ctx .has-sub:hover > .ectx-submenu { display: block; }
+.editor-ctx .flip-x > .ectx-submenu { left: auto; right: calc(100% - 6px); }
+.editor-ctx .flip-y > .ectx-submenu { top: auto; bottom: -6px; }
 
 /* ---- inline (right-click) AI popover in the SQL editor ---- */
 .ai-inline-backdrop {
@@ -546,7 +495,7 @@
 }
 .ai-dl-fill {
   height: 100%;
-  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+  background: var(--accent);
   transition: width var(--dur-3) var(--ease);
 }
 
@@ -616,6 +565,8 @@
 
 /* 分析助手的分角色模型路由 */
 .ai-roles { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
+.ai-instruction-editor { display: grid; gap: 8px; margin-top: 10px; }
+.ai-instruction-editor textarea.input { height: auto; min-height: 150px; resize: vertical; padding: 8px; line-height: 1.55; }
 .ai-roles summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); user-select: none; }
 .ai-roles-hint { font-size: 11.5px; line-height: 1.6; color: var(--text-3); margin: 8px 0 10px; }
 .ai-roles .field-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }

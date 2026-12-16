@@ -4,6 +4,7 @@ import { Loader2, Play, Workflow } from "lucide-react";
 import { api } from "../lib/api";
 import { useApp, type RoutineTab } from "../store/appStore";
 import type { QueryResult, RoutineDetails } from "../types";
+import ElapsedTime from "./ElapsedTime";
 import ResultGrid from "./ResultGrid";
 
 export default function RoutineWorkspace({ tab }: { tab: RoutineTab }) {
@@ -14,7 +15,6 @@ export default function RoutineWorkspace({ tab }: { tab: RoutineTab }) {
   useWorkspaceReady(!loading);
   const [result, setResult] = useState<QueryResult>();
   const [selected, setSelected] = useState(0);
-  const [elapsed, setElapsed] = useState(0);
   const executing = useRef(false);
   const mounted = useRef(true);
   useEffect(() => {
@@ -29,16 +29,10 @@ export default function RoutineWorkspace({ tab }: { tab: RoutineTab }) {
        只会在重命名之类的场景下重新加载一遍已经加载好的东西。 */
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab.id]);
-  useEffect(() => {
-    if (!tab.running) return;
-    const start = Date.now(); setElapsed(0);
-    const timer = setInterval(() => setElapsed((Date.now() - start) / 1000), 100);
-    return () => clearInterval(timer);
-  }, [tab.running]);
   const run = async () => {
     if (!details || executing.current) return;
     executing.current = true; setError(""); setResult(undefined); setSelected(0);
-    const running = (value: boolean) => useApp.setState(s => ({ tabs: s.tabs.map(t => t.id === tab.id && t.kind === "routine" ? { ...t, running: value } : t) }));
+    const running = (value: boolean) => useApp.getState().setTabTask(tab.id, value);
     running(true);
     try {
       const next = await api.executeRoutine(tab.connId, tab.database, tab.schema, tab.routineName, tab.routineKind, values);
@@ -57,6 +51,6 @@ export default function RoutineWorkspace({ tab }: { tab: RoutineTab }) {
     </div>}
     {error && <div className="routine-error" role="alert">{error}</div>}
     {sets.length > 0 && <div className="routine-results-tabs">{sets.map((s, i) => <button key={i} className={`btn sm ${selected === i ? "primary" : "ghost"}`} onClick={() => setSelected(i)}>结果 {i + 1} · {s.columns.length ? `${s.rows.length} 行` : `影响 ${s.rowsAffected ?? 0} 行`}{s.truncated ? "（已截断）" : ""}</button>)}<span>{result?.elapsedMs} ms</span></div>}
-    <div className="routine-result" aria-busy={!!tab.running}>{tab.running ? <div className="routine-running" role="status"><Loader2 size={24} className="spin" /><b>正在执行{tab.routineKind === "procedure" ? "存储过程" : "函数"}</b><span>{elapsed.toFixed(1)} 秒 · 等待数据库返回</span></div> : current ? current.columns.length ? <ResultGrid key={selected} result={current} /> : <div className="object-state">执行完成 · 影响 {current.rowsAffected ?? 0} 行</div> : !loading && !error && <div className="object-state">执行结果将在这里显示</div>}</div>
+    <div className="routine-result" aria-busy={!!tab.running}>{tab.running ? <div className="routine-running" role="status"><Loader2 size={24} className="spin" /><b>正在执行{tab.routineKind === "procedure" ? "存储过程" : "函数"}</b><span><ElapsedTime tabId={tab.id} interval={100} /> 秒 · 等待数据库返回</span></div> : current ? current.columns.length ? <ResultGrid key={selected} result={current} /> : <div className="object-state">执行完成 · 影响 {current.rowsAffected ?? 0} 行</div> : !loading && !error && <div className="object-state">执行结果将在这里显示</div>}</div>
   </div>;
 }

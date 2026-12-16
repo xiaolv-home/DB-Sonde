@@ -4,57 +4,66 @@
    ============================================================ */
 
 :root {
+  color-scheme: dark;
   /* 深色「墨」。眼睛累的三个来源都在这儿压下去:
      底色不用近黑(瞳孔放大,字的边缘会发散)、字不用近白(对比度压到约 10:1)、
      强调色和语义色降饱和(霓虹色在暗底上最刺眼)。 */
-  --bg: #1b1d22;
-  --surface: #23262d;
-  --surface-2: #2a2e36;
-  --surface-3: #343a45;
-  --header: #202329;
-  --popover: #2c313a;
-  --border: #2c3038;
-  --border-2: #4a515d;
+  --bg: #191e24;
+  --surface: #212831;
+  --surface-2: #27313b;
+  --surface-3: #313e49;
+  --header: #1d242c;
+  --popover: #262f39;
+  --border: #28313a;
+  --border-2: #465563;
   /* 表格网格线:比边框淡得多。几千个格子每格都描边,线一亮整屏就是一张网。 */
-  --grid-line: #252930;
-  --scrim: rgba(10, 11, 14, 0.42);
-  --text: #d5d9e1;
-  --text-2: #b0b7c3;
-  --text-3: #9da5b2;
-  --accent: #7aa7dd;
-  --accent-2: #6b97cd;
-  --accent-ink: #11161d;
-  --accent-soft: #25303f;
-  --accent-border: #5f86b5;
-  --green: #7fb98f;
-  --red: #dd7b78;
-  --red-ink: #1c1111;
-  --amber: #d6b06a;
-  --sel: #2a3646;
-  --dirty: #3a3424;
-  --shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
-  --shadow-sm: 0 1px 4px rgba(0, 0, 0, 0.25);
+  --rail: #1e252e;
+  --canvas: #181d23;
+  --row-alt: #232b34;
+  --gutter: #1d252d;
+  --grid-line: #252e37;
+  --scrim: rgba(10, 13, 18, .46);
+  --text: #d6dae2;
+  --text-2: #c0c9d2;
+  --text-3: #acb7c1;
+  --accent: #88afd6;
+  --accent-2: #9abfe2;
+  --accent-ink: #172535;
+  --accent-soft: #293b4e;
+  --accent-border: #527596;
+  --green: #89b99f;
+  --red: #db908b;
+  --red-ink: #2a1a1b;
+  --amber: #cfb482;
+  --sel: #304961;
+  --dirty: #403a2f;
+  --shadow: 0 9px 24px rgba(6, 10, 15, .38);
+  --shadow-sm: 0 1px 3px rgba(6, 10, 15, .20);
   /* 层级边界与网格线分开，避免提亮控件时把表格变成网。 */
-  --divider: color-mix(in srgb, var(--border-2) 58%, var(--border));
+  --divider: color-mix(in srgb, var(--border-2) 38%, var(--border));
   --focus-ring: var(--accent);
-  --radius: 9px;
-  --radius-sm: 6px;
-  /* UI text (bundled Inter) */
-  --sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+  --radius: 7px;
+  --radius-sm: 4px;
+  --size-meta: 11px;
+  --size-ui: 13px;
+  --size-reading: 14px;
+  --size-title: 17px;
+  --chrome-tab-height: 40px;
+  /* Native UI typography with Inter as the bundled fallback. */
+  --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Inter", "PingFang SC",
     "Microsoft YaHei", "Helvetica Neue", sans-serif;
-  /* data grid, DDL, structure — clean system monospace (not the code font) */
-  --mono: "SF Mono", "SFMono-Regular", "Menlo", "Consolas", ui-monospace, monospace;
-  /* the SQL editor only (bundled JetBrains Mono) */
-  --editor-font: "JetBrains Mono", "SF Mono", "Menlo", ui-monospace, monospace;
+  /* Data and code share a locally bundled monospaced font. */
+  --mono: "JetBrains Mono", "SF Mono", "Menlo", "Consolas", ui-monospace, monospace;
+  --editor-font: var(--mono);
 
   /* 对象树图标:分得开就够了,不用鲜艳 */
-  --c-connection: #cdaa68;
-  --c-database: #7fb98f;
-  --c-table: #7aa7dd;
-  --c-schema: #c8956a;
-  --c-view: #a1b77e;
-  --c-procedure: #cc8380;
-  --c-function: #76b3b3;
+  --c-connection: #c4ae83;
+  --c-database: #8eb4a8;
+  --c-table: #90afcd;
+  --c-schema: #a4aebe;
+  --c-view: #a8b49c;
+  --c-procedure: #c1a1a7;
+  --c-function: #90b3b7;
 
   /* 代码配色 · 这里只是 JS 落 data-syntax 之前的兜底（= azure）。
      五套配色的完整定义在文件下方「代码配色」一节。 */
@@ -75,41 +84,46 @@
 }
 
 :root[data-theme="light"] {
+  color-scheme: light;
   /* 浅色「霜」:冷白 */
-  --bg: #f5f6f8;
+  --bg: #f5f7fa;
   --surface: #ffffff;
-  --surface-2: #eff0f3;
-  --surface-3: #e4e5ea;
-  --header: #fafbfc;
+  --surface-2: #eef2f6;
+  --surface-3: #e1e8ef;
+  --header: #eef2f6;
   --popover: #ffffff;
-  --border: #dddee3;
-  --border-2: #c5c6ce;
-  --grid-line: #eaebef;
-  --scrim: rgba(24, 28, 40, 0.2);
-  --text: #1f2024;
-  --text-2: #55575f;
-  --text-3: #606672;
-  --accent: #2470c4;
-  --accent-2: #1d63b0;
+  --border: #d8e0e8;
+  --border-2: #b9c7d4;
+  --rail: #eaf0f5;
+  --canvas: #ffffff;
+  --row-alt: #f7f9fc;
+  --gutter: #edf2f6;
+  --grid-line: #e9eef3;
+  --scrim: rgba(27, 44, 63, .23);
+  --text: #1d2935;
+  --text-2: #405367;
+  --text-3: #526479;
+  --accent: #305e89;
+  --accent-2: #244e77;
   --accent-ink: #ffffff;
-  --accent-soft: #e3edf8;
-  --accent-border: #2470c4;
-  --green: #2a8a56;
-  --red: #cf4646;
+  --accent-soft: #e3edf7;
+  --accent-border: #7397bb;
+  --green: #326c55;
+  --red: #a83f3b;
   --red-ink: #ffffff;
-  --amber: #a97a12;
-  --sel: #dbe8f7;
-  --dirty: #fbf0d0;
-  --shadow: 0 12px 32px rgba(24, 28, 40, 0.12);
-  --shadow-sm: 0 1px 3px rgba(24, 28, 40, 0.08);
+  --amber: #78571e;
+  --sel: #d5e6f5;
+  --dirty: #f4ead4;
+  --shadow: 0 9px 24px rgba(23, 40, 57, .14);
+  --shadow-sm: 0 1px 3px rgba(23, 40, 57, .08);
 
-  --c-connection: #a97a12;
-  --c-database: #2a8a56;
-  --c-table: #2470c4;
-  --c-schema: #b96a24;
-  --c-view: #5f8423;
-  --c-procedure: #cf4646;
-  --c-function: #1f8585;
+  --c-connection: #78603c;
+  --c-database: #437467;
+  --c-table: #3e6387;
+  --c-schema: #607185;
+  --c-view: #516e55;
+  --c-procedure: #805864;
+  --c-function: #3b6876;
 
   /* 代码配色兜底（= azure 浅色版），完整定义见下方「代码配色」一节 */
   --syn-keyword: #0b47b5;
@@ -126,38 +140,42 @@
 /* 浅色「纸」:暖色纸面。它也是 data-theme="light",只换这一组色,
    所以写在 light 之后、选择器多一个属性,才盖得住上面那组。 */
 :root[data-theme="light"][data-palette="paper"] {
-  --bg: #f2efe8;
-  --surface: #faf8f3;
-  --surface-2: #ece8df;
-  --surface-3: #e2ddd2;
-  --header: #f6f3ec;
-  --popover: #fdfbf7;
-  --border: #e0dacd;
-  --border-2: #cbc4b5;
-  --grid-line: #ebe6db;
-  --scrim: rgba(60, 48, 28, 0.2);
-  --text: #2c2a26;
-  --text-2: #5d5950;
-  --text-3: #655f54;
-  --accent: #2d5f96;
-  --accent-2: #265283;
+  --bg: #f4f0e8;
+  --surface: #fffcf6;
+  --surface-2: #f1ebdf;
+  --surface-3: #e8dfd0;
+  --header: #ede7dc;
+  --popover: #fffcf6;
+  --border: #e0d7c8;
+  --border-2: #c4b8a4;
+  --rail: #eee8dd;
+  --canvas: #fffcf6;
+  --row-alt: #f8f4eb;
+  --gutter: #f0eadf;
+  --grid-line: #eee7da;
+  --scrim: rgba(52, 45, 34, .22);
+  --text: #2b2926;
+  --text-2: #504b44;
+  --text-3: #635c52;
+  --accent: #385f82;
+  --accent-2: #294f70;
   --accent-ink: #ffffff;
-  --accent-soft: #e0e6ea;
-  --accent-border: #2d5f96;
-  --green: #4b7f52;
-  --red: #b5483f;
+  --accent-soft: #e3e9e9;
+  --accent-border: #7595aa;
+  --green: #456b54;
+  --red: #a6453d;
   --red-ink: #ffffff;
-  --amber: #93701f;
-  --sel: #dbe2e6;
-  --dirty: #f2e7c6;
-  --shadow: 0 12px 32px rgba(60, 48, 28, 0.14);
-  --shadow-sm: 0 1px 3px rgba(60, 48, 28, 0.1);
+  --amber: #78571a;
+  --sel: #d8e4e8;
+  --dirty: #f2e6c9;
+  --shadow: 0 9px 24px rgba(52, 45, 34, .15);
+  --shadow-sm: 0 1px 3px rgba(52, 45, 34, .08);
 
-  --c-connection: #93701f;
-  --c-database: #4b7f52;
-  --c-table: #2d5f96;
-  --c-schema: #a8683a;
-  --c-view: #667a35;
-  --c-procedure: #b5483f;
-  --c-function: #3a7d7a;
+  --c-connection: #79613a;
+  --c-database: #547567;
+  --c-table: #476782;
+  --c-schema: #6d6b63;
+  --c-view: #586e56;
+  --c-procedure: #875c60;
+  --c-function: #4f6f78;
 }

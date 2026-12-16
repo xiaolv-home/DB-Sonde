@@ -1,19 +1,27 @@
+import { useGridDrafts } from "./useGridDrafts";
 import type { FilterOp, FilterCond, GridSort } from "../lib/queryResultView";
-import { lockDragCursor, perFrame, useFloatingCorner } from "../hooks/useDrag";
-import { useRef, useState, useCallback, useEffect, useMemo } from "react";
-import { useVirtualizer } from "@tanstack/react-virtual";
+import { useFloatingCorner, usePointerDrag } from "../hooks/useDrag";
+import { useRef, useState, useCallback, useEffect, useLayoutEffect, useMemo } from "react";
+import { useHoverHint } from "../hooks/useHoverHint";
+import { useGridViewport, type CaptureViewport, type GridViewport } from "./useGridViewport";
+import { columnOffsets } from "./gridWindow";
+import { selectionEdges } from "./gridSelectionEdges";
+import { useGridWindow } from "./useGridWindow";
 import { ChevronDown, ChevronUp } from "lucide-react";
 import { parseEditedValue } from "../lib/tableEditing";
-import { readClipboardText, writeClipboardText } from "../lib/clipboard";
-import type { Cell, EditDraft, QueryResult } from "../types";
+import { useGridSummary, copyGrid, copiedMask } from "./gridTransfer";
+import { readClipboardText } from "../lib/clipboard";
+import type { GridChanges } from "../lib/tableWrite";
+import { rowAt, type GridData } from "../lib/rowPages";
+import type { Cell, EditDraft } from "../types";
 import { useAi } from "../features/ai/aiStore";
 import { useI18n } from "../hooks/useI18n";
 import { GridFilterBar, ResultGridOverlays } from "./ResultGridOverlays";
 import {
-  buildDisplayList, CANCELLED, cellKey, cellsEqual, classify, columnInRanges,
-  DEFAULT_W, inRanges, isNumericType, lineAggregateValues, MIN_W,
+  buildRowIndex, CANCELLED, cellKey, cellsEqual, classify, columnInRanges,
+  DEFAULT_W, inRanges, isNumericType, MIN_W,
   parseInsertValue, parsePasteMatrix, rectBounds, ROW_H, selectionBounds, selectionTsvLines,
-  type AggFn, type InsertRow, type Pos, type Rect, type UndoEntry, type UndoItem,
+  type AggFn, type Pos, type Rect, type UndoItem,
 } from "./resultGridModel";
 
 export type { FilterOp, FilterCond, GridSort } from "../lib/queryResultView";
@@ -22,15 +30,13 @@ export type { AggFn } from "./resultGridModel";
 const AGG_DEFAULT_POS = { right: 16, bottom: 14 };
 
 interface Props {
-  result: QueryResult;
+  result: GridData;
+  initialViewport?: GridViewport;
+  captureViewport?: React.Ref<CaptureViewport>;
   editable?: boolean;
   /** Persist all staged cell edits. */
   onSaveEdits?: (edits: EditDraft[]) => Promise<void>;
-  /** Persist whole-column updates (every filtered row). Reject to keep staged. */
-  onSaveColumns?: (ops: { column: number; value: Cell }[]) => Promise<void>;
-  /** Persist added / deleted rows. `deletes` are loaded-row indexes. Reject
-   *  (e.g. cancelled confirm) to keep the changes staged. */
-  onSaveRowChanges?: (payload: { inserts: Cell[][]; deletes: number[] }) => Promise<void>;
+  onSaveTable?: (changes: GridChanges) => Promise<void>;
   onEditError?: (message: string) => void;
   /** 按列名给出能否为 NULL(来自表元数据)。决定清空单元格存 NULL 还是 ''。 */
   nullableColumns?: Record<string, boolean>;
@@ -41,7 +47,7 @@ interface Props {
    *  accepted for query-result grids that sort locally. */
   sort?: GridSort | GridSort[] | null;
   /** Sort a column (from the header right-click menu). */
-  onSortColumn?: (columnName: string, dir: "asc" | "desc") => void;
+  onSortColumn?: (columnName: string, dir: "asc" | "desc", columnIndex: number) => void;
   /** Add or update one key without discarding the existing sort chain. */
   onAddSortColumn?: (columnName: string, dir: "asc" | "desc") => void;
   /** Remove only one key from a multi-column sort chain. */
@@ -49,7 +55,7 @@ interface Props {
   /** Clear the current sort ("no sort"). */
   onClearSort?: () => void;
   /** Add a filter condition (AND-combined with any existing ones). */
-  onFilterByValue?: (columnName: string, value: Cell, op: FilterOp) => void;
+  onFilterByValue?: (columnName: string, value: Cell, op: FilterOp, columnIndex: number) => void;
   onClearFilter?: () => void;
   hasFilter?: boolean;
   /** Active filter conditions, shown as removable chips above the grid. */
@@ -62,10 +68,11 @@ interface Props {
 
 export default function ResultGrid({
   result,
+  initialViewport,
+  captureViewport,
   editable = false,
   onSaveEdits,
-  onSaveColumns,
-  onSaveRowChanges,
+  onSaveTable,
   onEditError,
   nullableColumns,
   columnComments,
@@ -85,27 +92,26 @@ export default function ResultGrid({
 }: Props) {
   const { t } = useI18n();
   const parentRef = useRef<HTMLDivElement>(null);
-  const [widths, setWidths] = useState<Record<number, number>>({});
-  const [ranges, setRanges] = useState<Rect[]>([]);
+  const [widths, setWidths] = useState<Record<number, number>>(() => initialViewport?.widths ?? {});
+  const [selection, setRanges] = useState<Rect[]>([]);
   const [active, setActive] = useState<Pos | null>(null);
   const [editing, setEditing] = useState<{ r: number; c: number; value: string } | null>(null);
-  const [edits, setEdits] = useState<Map<string, Cell>>(new Map());
-  const [colOps, setColOps] = useState<Map<number, Cell>>(new Map());
-  const [cellMenu, setCellMenu] = useState<{ x: number; y: number; colName: string; value: Cell } | null>(null);
+  const {
+    edits, setEdits, colOps, setColOps, inserts, setInserts, deletes, setDeletes,
+    dirtyCount, undoRef, undo, revertAll,
+  } = useGridDrafts();
+  const [cellMenu, setCellMenu] = useState<{ x: number; y: number; colName: string; c: number; value: Cell } | null>(null);
   const [headerMenu, setHeaderMenu] = useState<{ x: number; y: number; c: number } | null>(null);
   // 表头菜单打开时读一次剪贴板,用来渲染「剪贴板」那组筛选项(对齐 DBeaver)。
-  const [customFilter, setCustomFilter] = useState<{ column: string; op: FilterOp } | null>(null);
+  const [customFilter, setCustomFilter] = useState<{ column: string; c: number; op: FilterOp } | null>(null);
   const [hClip, setHClip] = useState("");
   const [gutterMenu, setGutterMenu] = useState<{ x: number; y: number; vi: number } | null>(null);
   const sorts = !sort ? [] : Array.isArray(sort) ? sort : [sort];
-  /** Newly-added rows awaiting INSERT. `after` is the loaded-row index they
-   *  render below (-1 = above the first loaded row); order is display-only. */
-  const [inserts, setInserts] = useState<InsertRow[]>([]);
-  /** Loaded-row indexes marked for DELETE. */
-  const [deletes, setDeletes] = useState<Set<number>>(new Set());
   const insertSeq = useRef(0);
   const scrollToKeyRef = useRef<string | null>(null);
-  const undoRef = useRef<UndoEntry[]>([]);
+  const dragColumn = usePointerDrag();
+  const savingRef = useRef(false);
+  const pasteGeneration = useRef(0);
   const dragRef = useRef<null | "cell" | "col">(null);
   const anchorRef = useRef<Pos | null>(null);
   const anchorColRef = useRef<number | null>(null);
@@ -119,10 +125,9 @@ export default function ResultGrid({
 
   // 求和条可以拖开,免得挡住数据
   const aggFloat = useFloatingCorner("sonde.aggInfoPos", AGG_DEFAULT_POS);
-  const dirtyCount = edits.size + colOps.size + inserts.length + deletes.size;
   /** 加行 / 删行得存得下去才给:表格可编辑,而且调用方接了保存行改动的通道。
    *  只读结果、或者只能改单元格的查询结果上点了「删除行」,行会被划掉却既存不了也撤不回。 */
-  const canChangeRows = editable && !!onSaveRowChanges;
+  const canChangeRows = editable && !!onSaveTable;
   useEffect(() => {
     onDirtyChange?.(dirtyCount > 0 || editing !== null);
   }, [dirtyCount, editing, onDirtyChange]);
@@ -131,76 +136,73 @@ export default function ResultGrid({
   const cols = result.columns;
   const rows = result.rows;
 
-  useEffect(() => setEditing(null), [rows]);
+  useLayoutEffect(() => {
+    pasteGeneration.current += 1;
+    return () => { pasteGeneration.current += 1; };
+  }, [active, selection, rows, edits, inserts, colOps, editable]);
 
-  // A drag-select ends whenever the mouse is released anywhere.
+
+  // A selection drag can end outside the window or be cancelled by the OS.
   useEffect(() => {
     const up = () => {
       dragRef.current = null;
     };
     window.addEventListener("mouseup", up);
-    return () => window.removeEventListener("mouseup", up);
+    window.addEventListener("pointercancel", up);
+    window.addEventListener("blur", up);
+    return () => {
+      window.removeEventListener("mouseup", up);
+      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("blur", up);
+    };
   }, []);
 
-  // Interleave added rows at their anchor to build the visible row order.
-  // Each item is a loaded row (`row`) or a pending insert (`ins`, index into
-  // `inserts`). Loaded-row edits/deletes stay keyed by loaded index.
-  const displayList = useMemo(() => buildDisplayList(inserts, rows.length), [inserts, rows.length]);
-
-  const totalRows = displayList.length;
-  /** Loaded-row index for a display position, or -1 for an insert row. */
-  const loadedAt = useCallback(
-    (pos: number) => {
-      const item = displayList[pos];
-      return item && item.kind === "row" ? item.row : -1;
-    },
-    [displayList],
-  );
-  const insertAt = useCallback(
-    (pos: number) => {
-      const item = displayList[pos];
-      return item && item.kind === "ins" ? item.ins : -1;
-    },
-    [displayList],
+  const { loadedAt, insertAt, totalRows, positionOfInsert } = useMemo(
+    () => buildRowIndex(inserts, rows.length), [inserts, rows.length],
   );
 
-  const virtualizer = useVirtualizer({
-    count: totalRows,
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => ROW_H,
-    overscan: 16,
-  });
+  const rememberScroll = useGridViewport(parentRef, cols, widths, captureViewport, initialViewport);
 
   const gutterW = useMemo(() => {
     const digits = String(totalRows).length;
     return Math.max(46, 22 + digits * 8);
   }, [totalRows]);
 
-  // After adding a row, focus it and bring it into view (without tripping
-  // infinite-scroll), once the display list reflects the new insert.
+  const widthOf = useCallback((c: number) => widths[c] ?? DEFAULT_W, [widths]);
+  const offsets = useMemo(() => columnOffsets(cols.length, widthOf), [cols.length, widthOf]);
+  const contentWidth = gutterW + offsets[cols.length];
+  const { rows: visibleRows, columns: visibleColumns } = useGridWindow(parentRef, totalRows, offsets, editing);
+
+  const firstVisibleRow = () => Math.max(0, Math.floor((parentRef.current?.scrollTop ?? 0) / ROW_H));
+  const reveal = useCallback((row: number, column: number) => {
+    const el = parentRef.current;
+    if (!el) return;
+    const headerHeight = el.querySelector<HTMLElement>(".grid-head")?.offsetHeight ?? 0;
+    const top = row * ROW_H;
+    const bottom = top + ROW_H + headerHeight;
+    if (top < el.scrollTop) el.scrollTop = top;
+    else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
+    const left = offsets[column];
+    const right = gutterW + offsets[column + 1];
+    if (left < el.scrollLeft) el.scrollLeft = left;
+    else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
+  }, [gutterW, offsets]);
+
   useEffect(() => {
     const key = scrollToKeyRef.current;
     if (!key) return;
-    const pos = displayList.findIndex((it) => it.kind === "ins" && inserts[it.ins]?.key === key);
-    if (pos < 0) return;
+    const pos = positionOfInsert.get(key);
+    if (pos == null) return;
     scrollToKeyRef.current = null;
     setActive({ r: pos, c: 0 });
     setRanges([{ a: { r: pos, c: 0 }, b: { r: pos, c: 0 } }]);
     suppressLoadRef.current = true;
-    requestAnimationFrame(() => {
-      virtualizer.scrollToIndex(pos);
-      parentRef.current?.focus();
-      window.setTimeout(() => {
-        suppressLoadRef.current = false;
-      }, 300);
-    });
-  }, [displayList, inserts, virtualizer]);
+    reveal(pos, 0);
+    parentRef.current?.focus({ preventScroll: true });
+    const timer = window.setTimeout(() => { suppressLoadRef.current = false; }, 300);
+    return () => { window.clearTimeout(timer); suppressLoadRef.current = false; };
+  }, [positionOfInsert, reveal]);
 
-  const widthOf = useCallback((c: number) => widths[c] ?? DEFAULT_W, [widths]);
-  const contentWidth = useMemo(
-    () => gutterW + cols.reduce((sum, _c, i) => sum + widthOf(i), 0),
-    [cols, gutterW, widthOf],
-  );
   // Alignment follows the column's declared type, not each value's runtime type
   // (so a DECIMAL returned as a string still right-aligns).
   const numericCols = useMemo(() => cols.map((c) => isNumericType(c.typeName)), [cols]);
@@ -208,57 +210,59 @@ export default function ResultGrid({
 
   const valueAt = useCallback(
     (pos: number, c: number): Cell => {
-      const item = displayList[pos];
-      if (!item) return null;
-      if (item.kind === "ins") return inserts[item.ins]?.values[c] ?? null;
-      const r = item.row;
-      if (colOps.has(c)) return colOps.get(c) as Cell;
-      const key = cellKey(r, c);
-      return edits.has(key) ? (edits.get(key) as Cell) : rows[r]?.[c];
+      const r = loadedAt(pos);
+      if (r < 0) return inserts[insertAt(pos)]?.values[c] ?? null;
+      if (colOps.size && colOps.has(c)) return colOps.get(c) as Cell;
+      if (edits.size) {
+        const key = cellKey(r, c);
+        if (edits.has(key)) return edits.get(key) as Cell;
+      }
+      return rowAt(rows, r)?.[c] ?? null;
     },
-    [displayList, colOps, edits, rows, inserts],
+    [loadedAt, insertAt, colOps, edits, rows, inserts],
   );
   const isInsertRow = useCallback((pos: number) => insertAt(pos) >= 0, [insertAt]);
 
   // ---- selection geometry ----
+  // 只有点列头的整列选择随分页扩展,普通拖选保持原来的起止行。
+  const ranges = useMemo(() => selection.map(rect => rect.full
+    ? { ...rect, b: { ...rect.b, r: Math.max(0, totalRows - 1) } }
+    : rect), [selection, totalRows]);
+  const outline = useMemo(() => selectionEdges(ranges, offsets, gutterW, totalRows),
+    [ranges, offsets, gutterW, totalRows]);
   const inSel = useCallback((r: number, c: number) => inRanges(ranges, r, c), [ranges]);
   const bounds = useMemo(() => selectionBounds(ranges), [ranges]);
   const multiCells =
     !!bounds && (bounds.r0 !== bounds.r1 || bounds.c0 !== bounds.c1 || ranges.length > 1);
   const columnUpdateActive = useMemo(() => {
-    if (!onSaveColumns || ranges.length !== 1 || !ranges[0].full) return false;
+    if (!onSaveTable || ranges.length !== 1 || !ranges[0].full) return false;
     const b = rectBounds(ranges[0]);
     return b.c0 === b.c1;
-  }, [ranges, onSaveColumns]);
+  }, [ranges, onSaveTable]);
   const colSelected = useCallback((i: number) => columnInRanges(ranges, i), [ranges]);
 
-  const aggValues = useMemo(() => lineAggregateValues(ranges, numericCols, valueAt), [ranges, numericCols, valueAt]);
+  const summary = useGridSummary(ranges, numericCols, valueAt, aggFn);
 
-  const startResize = (c: number, e: React.PointerEvent) => {
+  const startResize = (c: number, e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
     const startX = e.clientX;
     const startW = widthOf(c);
-    const unlock = lockDragCursor("col-resize");
-    const apply = perFrame((x: number) =>
-      setWidths((w) => ({ ...w, [c]: Math.max(MIN_W, startW + (x - startX)) })));
-    const move = (ev: PointerEvent) => apply(ev.clientX);
-    const up = () => {
-      apply.flush();
-      unlock();
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", up);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
+    dragColumn(e, {
+      cursor: "col-resize",
+      move: ({ clientX }) => {
+        const width = Math.max(MIN_W, startW + clientX - startX);
+        setWidths(previous => previous[c] === width ? previous : { ...previous, [c]: width });
+      },
+    });
   };
-
-  const firstVisibleRow = () => virtualizer.getVirtualItems()[0]?.index ?? 0;
-  const lastRow = () => Math.max(0, rows.length - 1);
 
   // ---- cell selection gestures (single, range via shift, discontinuous via ⌘) ----
   const onCellMouseDown = (r: number, c: number, e: React.MouseEvent) => {
-    if (e.button === 2) return;
+    if (e.button !== 0 || (e.target as HTMLElement).closest(".cell-editor")) return;
+    pasteGeneration.current++;
+    parentRef.current?.focus({ preventScroll: true });
     if (e.shiftKey && anchorRef.current) {
       setRanges([{ a: anchorRef.current, b: { r, c } }]);
       setActive({ r, c });
@@ -307,11 +311,11 @@ export default function ResultGrid({
   };
 
   // ---- column selection via the header (click = select, no sort) ----
-  const columnRect = (c: number): Rect => ({ a: { r: 0, c }, b: { r: lastRow(), c }, full: true });
+  const columnRect = (c: number, end = c): Rect => ({ a: { r: 0, c }, b: { r: 0, c: end }, full: true });
   const onHeaderMouseDown = (i: number, e: React.MouseEvent) => {
     if (e.button === 2) return;
     if (e.shiftKey && anchorColRef.current != null) {
-      setRanges([{ a: { r: 0, c: anchorColRef.current }, b: { r: lastRow(), c: i }, full: true }]);
+      setRanges([columnRect(anchorColRef.current, i)]);
     } else if (e.metaKey || e.ctrlKey) {
       setRanges((prev) => [...prev, columnRect(i)]);
       anchorColRef.current = i;
@@ -323,21 +327,23 @@ export default function ResultGrid({
     dragRef.current = "col";
     parentRef.current?.focus();
   };
-  /* 表头悬停提示:鼠标一进来就出(系统 title 要等一秒多)。按着鼠标(拖选列、拖列宽)时不出。 */
-  const [headTip, setHeadTip] = useState<{ x: number; y: number; comment?: string; text: string } | null>(null);
+  const { hint: headTip, hide: hideHeadTip, schedule: scheduleHeadTip } = useHoverHint<{
+    x: number; y: number; comment?: string; text: string;
+  }>();
   const showHeadTip = (i: number, e: React.MouseEvent<HTMLDivElement>) => {
-    if (e.buttons) { setHeadTip(null); return; }
     const col = cols[i];
-    if (!col) return;
-    const r = e.currentTarget.getBoundingClientRect();
-    const sortIndex = sorts.findIndex((item) => item.column === col.name);
-    const text = `${col.name} · ${col.typeName}${sortIndex >= 0 ? ` · ${t("data.sortPriority", { number: sortIndex + 1 })}` : ""}`;
-    setHeadTip({ x: Math.max(8, Math.min(r.left, window.innerWidth - 328)), y: r.bottom + 4, comment: columnComments?.[col.name], text });
+    if (e.buttons || !col) return hideHeadTip();
+    scheduleHeadTip(e.currentTarget, (box) => {
+      const sortIndex = sorts.findIndex(item => item.column === col.name && (item.columnIndex == null || item.columnIndex === i));
+      const text = `${col.name} · ${col.typeName}${sortIndex >= 0 ? ` · ${t("data.sortPriority", { number: sortIndex + 1 })}` : ""}`;
+      return { x: Math.max(8, Math.min(box.left, window.innerWidth - 328)), y: box.bottom + 4, comment: columnComments?.[col.name], text };
+    });
   };
 
   const onHeaderMouseEnter = (i: number) => {
     if (dragRef.current !== "col" || anchorColRef.current == null) return;
-    setRanges([{ a: { r: 0, c: anchorColRef.current }, b: { r: lastRow(), c: i }, full: true }]);
+    const current = columnRect(anchorColRef.current, i);
+    setRanges(previous => [...previous.slice(0, -1), current]);
   };
 
   // ---- staged cell edits (grouped so one ⌘Z reverts a whole bulk action) ----
@@ -346,7 +352,12 @@ export default function ResultGrid({
       if (!editable || cells.length === 0) return false;
       const parsed: { key: string; value: Cell; orig: Cell }[] = [];
       for (const { r, c, raw } of cells) {
-        const orig = rows[r]?.[c];
+        if (colOps.has(c)) {
+          onEditError?.(t("edit.columnConflict"));
+          return false;
+        }
+        const orig = rowAt(rows, r)?.[c];
+        if (orig === undefined) return false;
         let value: Cell;
         try {
           value = parseEditedValue(raw, orig, { number: t("edit.validNumber"), boolean: t("edit.validBoolean") }, numericCols[c], nullableCols[c]);
@@ -372,11 +383,11 @@ export default function ResultGrid({
       });
       return true;
     },
-    [editable, edits, rows, onEditError, t, numericCols, nullableCols],
+    [editable, edits, colOps, rows, onEditError, t, numericCols, nullableCols, setEdits, undoRef],
   );
 
   const columnSample = useCallback(
-    (c: number): Cell => rows.find((row) => row[c] != null)?.[c] ?? rows[0]?.[c] ?? null,
+    (c: number): Cell => rows.find((row) => row[c] != null)?.[c] ?? rowAt(rows, 0)?.[c] ?? null,
     [rows],
   );
 
@@ -439,12 +450,11 @@ export default function ResultGrid({
     const key = `ins-${insertSeq.current++}`;
     let after = active ? loadedAt(active.r) : -1;
     if (after < 0) {
-      const firstVisible = virtualizer.getVirtualItems()[0]?.index ?? 0;
-      const loaded = loadedAt(firstVisible);
+      const loaded = loadedAt(firstVisibleRow());
       after = loaded >= 0 ? loaded : rows.length - 1;
     }
     undoRef.current.push({ kind: "addRow", key });
-    setInserts((prev) => [...prev, { key, after, values: cols.map(() => null) }]);
+    setInserts((prev) => [...prev, { key, after, values: cols.map(() => undefined) }]);
     scrollToKeyRef.current = key;
   };
   const deleteRows = (pos: number) => {
@@ -510,78 +520,11 @@ export default function ResultGrid({
     applyStaged(selectedTargets("NULL"));
   };
 
-  const undo = useCallback(() => {
-    const entry = undoRef.current.pop();
-    if (!entry) return;
-    switch (entry.kind) {
-      case "cells":
-        setEdits((prev) => {
-          const next = new Map(prev);
-          for (const item of entry.items) {
-            if (item.had) next.set(item.key, item.value);
-            else next.delete(item.key);
-          }
-          return next;
-        });
-        return;
-      case "col":
-        setColOps((prev) => {
-          const next = new Map(prev);
-          if (entry.had) next.set(entry.column, entry.value);
-          else next.delete(entry.column);
-          return next;
-        });
-        if (entry.clearedCells.length) {
-          setEdits((prev) => {
-            const next = new Map(prev);
-            for (const [key, value] of entry.clearedCells) next.set(key, value);
-            return next;
-          });
-        }
-        return;
-      case "addRow":
-        setInserts((prev) => prev.filter((r) => r.key !== entry.key));
-        return;
-      case "removeInsert":
-        setInserts((prev) => [...prev, entry.row]);
-        return;
-      case "insertCell":
-        setInserts((prev) =>
-          prev.map((r) =>
-            r.key === entry.key ? { ...r, values: r.values.map((v, ci) => (ci === entry.c ? entry.prev : v)) } : r,
-          ),
-        );
-        return;
-      case "markDelete":
-        setDeletes((prev) => {
-          const next = new Set(prev);
-          for (const i of entry.indexes) next.delete(i);
-          return next;
-        });
-        return;
-      case "unmarkDelete":
-        setDeletes((prev) => {
-          const next = new Set(prev);
-          for (const i of entry.indexes) next.add(i);
-          return next;
-        });
-        return;
-    }
-  }, []);
-
-  const revertAll = () => {
-    undoRef.current = [];
-    setEdits(new Map());
-    setColOps(new Map());
-    setInserts([]);
-    setDeletes(new Set());
-  };
-
   // ---- clipboard ----
   const copySelection = useCallback(() => {
     if (!bounds) return;
-    void writeClipboardText(selectionTsvLines(bounds, bounds.r1, inSel, valueAt).join("\n"));
-  }, [bounds, inSel, valueAt]);
+    void copyGrid(bounds, ranges, inSel, valueAt).catch(() => onEditError?.(t("edit.copyFailed")));
+  }, [bounds, ranges, inSel, valueAt, onEditError, t]);
 
   // Serialize the selection (header + up to 50 rows) to hand to the AI for a
   // read-only interpretation of the numbers.
@@ -595,10 +538,13 @@ export default function ResultGrid({
     );
   };
 
-  const pasteSelection = useCallback(async () => {
-    if (!editable || !active) return;
-    const text = await readClipboardText();
-    if (text === "") return;
+  const pasteSelection = async (clipboardText?: string) => {
+    if (!editable || !active || savingRef.current) return;
+    const generation = ++pasteGeneration.current;
+    const text = clipboardText ?? await readClipboardText();
+    if (text === "" || generation !== pasteGeneration.current || savingRef.current) return;
+    const mask = await copiedMask(text);
+    if (generation !== pasteGeneration.current || savingRef.current) return;
     const matrix = parsePasteMatrix(text);
     const single = matrix.length === 1 && matrix[0].length === 1;
 
@@ -611,13 +557,12 @@ export default function ResultGrid({
       return;
     }
     const targets: { r: number; c: number; raw: string }[] = [];
-    /* 落不下的格子要**数出来告诉用户**。粘 100 行只落了 40 行、剩下的悄悄丢掉,
-       界面上看可见的那部分是好的 —— 人就以为整块都贴进去了。
-       两种落不下:超出表格边界(行数/列数不够),以及那一行还没加载进来。 */
+    // Validate the entire destination before staging any part of the paste.
     let outside = 0;
     let unloaded = 0;
     for (let i = 0; i < matrix.length; i++)
       for (let j = 0; j < matrix[i].length; j++) {
+        if (mask && !inRanges(mask, i, j)) continue;
         const pos = active.r + i;
         const c = active.c + j;
         if (pos >= totalRows || c >= cols.length) { outside += 1; continue; }
@@ -628,56 +573,61 @@ export default function ResultGrid({
     if (outside || unloaded) {
       const why = [
         outside ? `${outside} 个超出了表格范围(行数或列数不够)` : "",
-        unloaded ? `${unloaded} 个所在的行还没加载进来(往下滚动把它们读出来再贴)` : "",
+        unloaded ? `${unloaded} 个位于待保存的新行（保存新行后可批量粘贴）` : "",
       ].filter(Boolean).join(";");
-      onEditError?.(`粘贴的 ${matrix.length}×${matrix[0].length} 里有 ${outside + unloaded} 个格子没贴上:${why}。`);
+      onEditError?.(`未粘贴：${outside + unloaded} 个格子无法写入。原因：${why}。`);
+      return;
     }
     const lastR = Math.min(active.r + matrix.length - 1, totalRows - 1);
-    const lastC = Math.min(active.c + matrix[0].length - 1, cols.length - 1);
-    if (targets.length) setRanges([{ a: { r: active.r, c: active.c }, b: { r: lastR, c: lastC } }]);
-    applyStaged(targets);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [editable, active, bounds, multiCells, columnUpdateActive, totalRows, cols.length, applyStaged, onEditError]);
+    const width = matrix.reduce((max, row) => Math.max(max, row.length), 0);
+    const lastC = Math.min(active.c + width - 1, cols.length - 1);
+    if (applyStaged(targets)) {
+      const offset = (p: Pos) => ({ r: active.r + p.r, c: active.c + p.c });
+      setRanges(mask?.map(rect => ({ a: offset(rect.a), b: offset(rect.b) })) ??
+        [{ a: active, b: { r: lastR, c: lastC } }]);
+    }
+  };
 
   const save = useCallback(async () => {
-    if (saving || dirtyCount === 0) return;
+    if (savingRef.current || !editable || dirtyCount === 0) return;
+    savingRef.current = true;
+    setCellMenu(null);
+    setHeaderMenu(null);
+    setGutterMenu(null);
+    setCustomFilter(null);
     setSaving(true);
     try {
-      if (colOps.size > 0 && onSaveColumns) {
-        await onSaveColumns([...colOps].map(([column, value]) => ({ column, value })));
-      }
-      if (edits.size > 0 && onSaveEdits) {
-        const drafts: EditDraft[] = [];
-        for (const [key, newValue] of edits) {
-          const [r, c] = key.split(":").map(Number);
-          drafts.push({ row: r, column: c, oldValue: rows[r]?.[c], newValue });
-        }
+      const drafts: EditDraft[] = Array.from(edits, ([key, newValue]) => {
+        const [row, column] = key.split(":").map(Number);
+        return { row, column, oldValue: rowAt(rows, row)![column], newValue };
+      });
+      if (onSaveTable) {
+        await onSaveTable({
+          edits: drafts, columns: Array.from(colOps, ([column, value]) => ({ column, value })),
+          inserts: inserts.map(row => row.values), deletes: [...deletes],
+        });
+      } else if (onSaveEdits) {
         await onSaveEdits(drafts);
+      } else return;
+      revertAll();
+      if (inserts.length || deletes.size) {
+        setRanges([]);
+        setActive(null);
+        anchorRef.current = null;
       }
-      if ((inserts.length > 0 || deletes.size > 0) && onSaveRowChanges) {
-        await onSaveRowChanges({ inserts: inserts.map((row) => row.values), deletes: [...deletes] });
-      }
-      setEdits(new Map());
-      setColOps(new Map());
-      setInserts([]);
-      setDeletes(new Set());
-      undoRef.current = [];
     } catch (error) {
       if (!String(error).includes(CANCELLED)) onEditError?.(String(error));
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
-  }, [saving, dirtyCount, edits, colOps, inserts, deletes, onSaveEdits, onSaveColumns, onSaveRowChanges, rows, onEditError]);
+  }, [editable, dirtyCount, edits, colOps, inserts, deletes, onSaveEdits, onSaveTable, rows, onEditError, revertAll]);
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (e.nativeEvent.isComposing || e.keyCode === 229 || savingRef.current) return;
     const mod = e.metaKey || e.ctrlKey;
     if (mod && e.key.toLowerCase() === "c") {
       copySelection();
-      e.preventDefault();
-      return;
-    }
-    if (editable && mod && e.key.toLowerCase() === "v") {
-      void pasteSelection();
       e.preventDefault();
       return;
     }
@@ -688,6 +638,32 @@ export default function ResultGrid({
     }
     if (editable && mod && e.key.toLowerCase() === "s") {
       void save();
+      e.preventDefault();
+      return;
+    }
+    if (e.key === "Escape") {
+      dragRef.current = null;
+      anchorRef.current = null;
+      setRanges([]);
+      setActive(null);
+      return;
+    }
+    const moves: Record<string, Pos> = {
+      ArrowUp: { r: -1, c: 0 }, ArrowDown: { r: 1, c: 0 },
+      ArrowLeft: { r: 0, c: -1 }, ArrowRight: { r: 0, c: 1 },
+    };
+    const move = !e.altKey && !mod && e.key.startsWith("Arrow") ? moves[e.key] : undefined;
+    if (move && totalRows && cols.length) {
+      const start = active ?? { r: 0, c: 0 };
+      const next = active ? {
+        r: Math.max(0, Math.min(totalRows - 1, start.r + move.r)),
+        c: Math.max(0, Math.min(cols.length - 1, start.c + move.c)),
+      } : start;
+      const anchor = e.shiftKey ? anchorRef.current ?? start : next;
+      anchorRef.current = anchor;
+      setActive(next);
+      setRanges([{ a: anchor, b: next }]);
+      reveal(next.r, next.c);
       e.preventDefault();
       return;
     }
@@ -709,9 +685,11 @@ export default function ResultGrid({
     }
   };
 
-  const handleScroll = () => {
-    const el = parentRef.current;
-    if (!el || !onLoadMore || loadingMore || suppressLoadRef.current) return;
+  const handleScroll = (event: React.UIEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    rememberScroll(el);
+    hideHeadTip();
+    if (!onLoadMore || !el.clientHeight || loadingMore || suppressLoadRef.current) return;
     if (el.scrollTop + el.clientHeight >= el.scrollHeight - 320) onLoadMore();
   };
 
@@ -722,7 +700,7 @@ export default function ResultGrid({
       anchorRef.current = { r, c };
       setActive({ r, c });
     }
-    setCellMenu({ x: e.clientX, y: e.clientY, colName: cols[c].name, value: valueAt(r, c) });
+    setCellMenu({ x: e.clientX, y: e.clientY, colName: cols[c].name, c, value: valueAt(r, c) });
   };
 
   const closeMenus = useCallback(() => {
@@ -731,17 +709,21 @@ export default function ResultGrid({
     setGutterMenu(null);
   }, []);
 
-  const items = virtualizer.getVirtualItems();
-
   return (
     <div className="grid-wrap" style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column" }}>
       <GridFilterBar filters={filters} onRemoveFilter={onRemoveFilter} onClearFilter={onClearFilter} />
       <div
-        className={`grid ${editable ? "editable" : ""}`}
+        className={`grid ${editable ? "editable" : ""} ${multiCells ? "multi-selected" : ""}`}
         ref={parentRef}
         tabIndex={0}
+        inert={saving}
         onKeyDown={onKeyDown}
-        onScroll={() => { if (headTip) setHeadTip(null); handleScroll(); }}
+        onPaste={(event) => {
+          if (event.target !== event.currentTarget || !editable || !active) return;
+          event.preventDefault();
+          void pasteSelection(event.clipboardData.getData("text/plain"));
+        }}
+        onScroll={handleScroll}
         style={{ position: "relative", inset: "auto", flex: 1, minHeight: 0 }}
       >
       <div className="grid-inner" style={{ width: contentWidth }}>
@@ -749,31 +731,34 @@ export default function ResultGrid({
           <div className="gh-gutter" style={{ width: gutterW }}>
             #
           </div>
-          {cols.map((col, i) => {
-            const sortIndex = sorts.findIndex((item) => item.column === col.name);
+          {visibleColumns.map(({ index: i, style }) => {
+            const col = cols[i];
+            const sortIndex = sorts.findIndex(item => item.column === col.name && (item.columnIndex == null || item.columnIndex === i));
             const sorted = sortIndex >= 0 ? sorts[sortIndex].dir : null;
             return (
               <div
-                className={`gh-cell selectable ${sorted ? "sorted" : ""} ${colSelected(i) ? "colsel" : ""}`}
+                className={`gh-cell selectable ${sorted ? "sorted" : ""} ${colSelected(i) ? "colsel" : ""} ${active?.c === i ? "is-current" : ""}`}
                 key={i}
-                style={{ width: widthOf(i) }}
-                onMouseDown={(e) => { setHeadTip(null); onHeaderMouseDown(i, e); }}
+                style={style}
+                onMouseDown={(e) => { hideHeadTip(); onHeaderMouseDown(i, e); }}
                 onMouseEnter={(e) => { onHeaderMouseEnter(i); showHeadTip(i, e); }}
-                onMouseLeave={() => setHeadTip(null)}
+                onMouseLeave={hideHeadTip}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  setHeadTip(null);
+                  hideHeadTip();
                   setHeaderMenu({ x: e.clientX, y: e.clientY, c: i });
                   setHClip("");
                   void readClipboardText().then((text) => setHClip(text.trim()));
                 }}
               >
-                <span className="gh-name">{col.name}</span>
-                <span className="gh-type">{col.typeName}</span>
+                <span className="gh-label">
+                  <span className="gh-name">{col.name}</span>
+                  <span className="gh-type">{col.typeName}</span>
+                </span>
                 {sorted && <span className="gh-sort">{sorted === "asc" ? <ChevronUp size={13} /> : <ChevronDown size={13} />}<b>{sortIndex + 1}</b></span>}
                 <div
                   className="col-resizer"
-                  onPointerDown={(e) => startResize(i, e)}
+                  onPointerDown={(e) => { hideHeadTip(); startResize(i, e); }}
                   onMouseDown={(e) => e.stopPropagation()}
                 />
               </div>
@@ -781,73 +766,78 @@ export default function ResultGrid({
           })}
         </div>
 
-        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-          {items.map((vr) => {
-            const loaded = loadedAt(vr.index);
+        <div style={{ height: totalRows * ROW_H, position: "relative" }}>
+          {outline.map((edge, i) => (
+            <span key={i} className="grid-selection-edge" aria-hidden="true" style={edge} />
+          ))}
+          {visibleRows.map((rowIndex) => {
+            const loaded = loadedAt(rowIndex);
             const inserted = loaded < 0;
             const deleted = loaded >= 0 && deletes.has(loaded);
             return (
             <div
-              className={`g-row ${inserted ? "insert" : ""} ${deleted ? "delete" : ""}`}
-              key={vr.key}
-              style={{ position: "absolute", top: vr.start, left: 0, height: ROW_H, width: contentWidth }}
+              className={`g-row ${rowIndex % 2 === 1 ? "alt" : ""} ${inserted ? "insert" : ""} ${deleted ? "delete" : ""}`}
+              key={rowIndex}
+              style={{ position: "absolute", top: rowIndex * ROW_H, left: 0, height: ROW_H, width: contentWidth }}
             >
               <div
-                className="g-gutter"
+                className={`g-gutter${active?.r === rowIndex ? " is-current" : ""}`}
                 style={{ width: gutterW }}
                 title={inserted ? "" : String(loaded + 1)}
                 onMouseDown={(e) => {
                   if (e.button === 2) return;
-                  selectRow(vr.index, e);
+                  selectRow(rowIndex, e);
                 }}
                 onContextMenu={(e) => {
                   e.preventDefault();
-                  if (!inSel(vr.index, 0)) selectRow(vr.index);
-                  if (canChangeRows) setGutterMenu({ x: e.clientX, y: e.clientY, vi: vr.index });
+                  if (!inSel(rowIndex, 0)) selectRow(rowIndex);
+                  if (canChangeRows) setGutterMenu({ x: e.clientX, y: e.clientY, vi: rowIndex });
                 }}
               >
                 {inserted ? "＋" : loaded + 1}
               </div>
-              {cols.map((_c, ci) => {
-                const dirty = loaded >= 0 && (colOps.has(ci) || edits.has(cellKey(loaded, ci)));
-                const { cls, text } = classify(valueAt(vr.index, ci));
-                const selected = inSel(vr.index, ci);
-                const isFocus = active?.r === vr.index && active?.c === ci;
-                const isEditing = editing?.r === vr.index && editing.c === ci;
+              {visibleColumns.map(({ index: ci, style }) => {
+                const dirty = loaded >= 0 && (colOps.has(ci) || (edits.size > 0 && edits.has(cellKey(loaded, ci))));
+                const { cls, text } = classify(valueAt(rowIndex, ci));
+                const selected = inSel(rowIndex, ci);
+                const isFocus = active?.r === rowIndex && active?.c === ci;
+                const isEditing = editing?.r === rowIndex && editing.c === ci;
                 return (
                   <div
                     key={ci}
                     className={`g-cell ${cls} ${numericCols[ci] ? "right" : ""} ${selected ? "selected" : ""} ${isFocus ? "focus" : ""} ${dirty ? "dirty" : ""}`}
-                    style={{ width: widthOf(ci) }}
+                    style={style}
                     title={!isEditing && text.length > 40 ? text : undefined}
-                    onMouseDown={(e) => onCellMouseDown(vr.index, ci, e)}
-                    onMouseEnter={() => onCellMouseEnter(vr.index, ci)}
+                    onMouseDown={(e) => onCellMouseDown(rowIndex, ci, e)}
+                    onMouseEnter={() => onCellMouseEnter(rowIndex, ci)}
                     onDoubleClick={() => {
-                      if (editable) {
-                        setActive({ r: vr.index, c: ci });
-                        setEditing({ r: vr.index, c: ci, value: text === "NULL" ? "" : text });
+                      if (editable && !savingRef.current) {
+                        setActive({ r: rowIndex, c: ci });
+                        setEditing({ r: rowIndex, c: ci, value: text === "NULL" ? "" : text });
                       }
                     }}
-                    onContextMenu={(e) => openCellMenu(vr.index, ci, e)}
+                    onContextMenu={(e) => openCellMenu(rowIndex, ci, e)}
                   >
                     {isEditing ? (
                       <input
                         className="cell-editor"
                         value={editing.value}
                         autoFocus
+                        onFocus={() => { commitGuardRef.current = false; }}
                         onChange={(event) => setEditing({ ...editing, value: event.target.value })}
                         onBlur={() => {
                           if (commitGuardRef.current) {
                             commitGuardRef.current = false;
                             return;
                           }
-                          stageEdit(vr.index, ci, editing.value, multiCells);
+                          stageEdit(rowIndex, ci, editing.value, multiCells);
                         }}
                         onKeyDown={(event) => {
                           event.stopPropagation();
+                          if (event.nativeEvent.isComposing || event.keyCode === 229) return;
                           if (event.key === "Enter") {
                             commitGuardRef.current = true;
-                            stageEdit(vr.index, ci, editing.value, multiCells);
+                            stageEdit(rowIndex, ci, editing.value, multiCells);
                           }
                           if (event.key === "Escape") {
                             commitGuardRef.current = true;
@@ -856,7 +846,7 @@ export default function ResultGrid({
                         }}
                       />
                     ) : (
-                      text
+                      <span className="g-cell-text">{text}</span>
                     )}
                   </div>
                 );
@@ -877,7 +867,7 @@ export default function ResultGrid({
         editing={editing !== null}
         bounds={bounds}
         columnUpdateActive={columnUpdateActive}
-        aggValues={aggValues}
+        summary={summary}
         aggFn={aggFn}
         onChangeAggFn={(fn) => {
           setAggFn(fn);

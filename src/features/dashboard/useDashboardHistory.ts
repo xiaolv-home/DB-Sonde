@@ -64,6 +64,7 @@ export function useDashboardHistory(
 
   return {
     canUndo: historySize > 0,
+    currentDocument: () => documentRef.current,
     clearHistory,
     rememberCurrent,
     undo,

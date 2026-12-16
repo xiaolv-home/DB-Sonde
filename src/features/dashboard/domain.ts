@@ -125,6 +125,9 @@ export interface DashboardTableOptions {
   /** 千位分隔符;默认关(对齐 v1 useGrouping:false)。 */
   grouping?: boolean;
   freezeDimensions?: boolean;
+  freezeHeader?: boolean;
+  /** 单元格左右各留出的像素数。 */
+  cellPadding?: number;
   headerBg?: string;
   headerText?: string;
   headerAlign?: "left" | "center" | "right";

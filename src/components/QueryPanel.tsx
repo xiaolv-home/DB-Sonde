@@ -1,12 +1,9 @@
 import StartPage from "./StartPage";
-import {
-  Loader2,
-  PlugZap,
-  TableProperties
-} from "lucide-react";
-import { lazy, Suspense, useEffect, useState } from "react";
+import { Loader2, PlugZap } from "lucide-react";
+import { lazy, memo, Suspense, useEffect, useState } from "react";
 import { useI18n } from "../hooks/useI18n";
-import { useApp } from "../store/appStore";
+import { useApp, type WorkspaceTab } from "../store/appStore";
+import GridWindowEnabled from "./GridWindowContext";
 import DatabaseBrowser from "./DatabaseBrowser";
 import PanelErrorBoundary from "./PanelErrorBoundary";
 import PythonPanel from "./PythonPanel";
@@ -24,11 +21,6 @@ export default function QueryPanel() {
   const tabs = useApp(s => s.tabs);
   const activeTabId = useApp(s => s.activeTabId);
   const connectionsReady = useApp(s => s.connectionsReady);
-  const [visited, setVisited] = useState<Set<string>>(() => new Set(activeTabId ? [activeTabId] : []));
-  useEffect(() => {
-    if (activeTabId) setVisited(previous => new Set([...previous, activeTabId]));
-
-  }, [activeTabId]);
   useEffect(() => {
     if (!connectionsReady || !activeTabId) return;
     const state = useApp.getState();
@@ -40,7 +32,7 @@ export default function QueryPanel() {
   }, [activeTabId, connectionsReady]);
   useEffect(() => {
     const save = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
+      if (event.defaultPrevented || event.isComposing || !(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "s") return;
       const current = useApp.getState();
       const tab = current.tabs.find(t => t.id === current.activeTabId);
       if (tab?.kind !== "query") return;
@@ -51,13 +43,44 @@ export default function QueryPanel() {
   }, []);
   return <div className="main"><WorkspaceTabBar />
     {tabs.length === 0 && <StartPage />}
-    {tabs.filter(tab => tab.id === activeTabId || visited.has(tab.id)).map(tab =>
-      <div className="workspace-pane" key={tab.id} style={{ display: tab.id === activeTabId ? "flex" : "none" }}>
-        <PanelErrorBoundary name={tab.title}><WorkspaceContent tabId={tab.id} active={tab.id === activeTabId} /></PanelErrorBoundary>
-      </div>)}
+    <OpenPanes tabs={tabs} activeTabId={activeTabId} />
   </div>;
 }
 
+// 保留最近使用的三个网格。其他页仅卸载行列节点,不销毁工作区、编辑器或待提交修改。
+const GRID_CACHE_SIZE = 3;
+function OpenPanes({ tabs, activeTabId }: { tabs: WorkspaceTab[]; activeTabId?: string }) {
+  const [recent, setRecent] = useState<string[]>([]);
+  useEffect(() => {
+    const open = new Set(useApp.getState().tabs.map(tab => tab.id));
+    setRecent(previous => {
+      const next = previous.filter(id => open.has(id) && id !== activeTabId);
+      if (activeTabId && open.has(activeTabId)) next.unshift(activeTabId);
+      return next.length === previous.length && next.every((id, i) => id === previous[i]) ? previous : next;
+    });
+  }, [activeTabId, tabs.length]);
+  const visited = new Set(recent);
+  const warm = new Set(recent.filter(id => id !== activeTabId).slice(0, GRID_CACHE_SIZE - 1));
+  return tabs.map(tab => {
+    const active = tab.id === activeTabId;
+    if (!active && !visited.has(tab.id)) return null;
+    return <WorkspacePane key={tab.id} tab={tab} active={active} keepGrid={active || warm.has(tab.id)} />;
+  });
+}
+
+const WorkspacePane = memo(function WorkspacePane({ tab, active, keepGrid }: {
+  tab: WorkspaceTab; active: boolean; keepGrid: boolean;
+}) {
+  // 仅具有后台轮询或暂停逻辑的页面需要接收激活事件。
+  const needsActivity = tab.kind === "database" || tab.kind === "dashboard";
+  return <div className="workspace-pane" style={{ display: active ? "flex" : "none" }}>
+    <PanelErrorBoundary name={tab.title}>
+      <GridWindowEnabled.Provider value={keepGrid}>
+        <WorkspaceContent tab={tab} active={needsActivity && active} />
+      </GridWindowEnabled.Provider>
+    </PanelErrorBoundary>
+  </div>;
+});
 
 /* Missing credentials only affect this pane; the global navigation stays usable. */
 function DisconnectedState({ tab }: { tab: { connId: string; connName: string; title: string; database?: string } }) {
@@ -85,28 +108,10 @@ function DisconnectedState({ tab }: { tab: { connId: string; connName: string; t
   );
 }
 
-function WorkspaceContent({ tabId, active }: { tabId: string; active: boolean; }) {
+const WorkspaceContent = memo(function WorkspaceContent({ tab, active }: { tab: WorkspaceTab; active: boolean }) {
   const { t } = useI18n();
-  const tab = useApp(s => s.tabs.find(t => t.id === tabId));
-  const connected = useApp(s => tab ? !!s.meta[tab.connId] : false);
-  const notice = useApp(s => tab ? s.restoreNotice[tab.connId] ?? s.connectionsError : undefined);
-  if (!tab) {
-    return (
-      <div className="main">
-        <div className="empty-main">
-          <div>
-            <TableProperties size={34} style={{ color: "var(--text-3)" }} />
-            <p style={{ marginTop: 12 }}>
-              {t("query.empty")}
-              <br />
-              {t("query.runShortcut")} <span className="kbd">⌘ ⏎</span>
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
+  const connected = useApp(s => !!s.meta[tab.connId]);
+  const notice = useApp(s => s.restoreNotice[tab.connId] ?? s.connectionsError);
   if (tab.kind === "database" || tab.kind === "table" || tab.kind === "routine") {
     return <WorkspaceOpening connected={connected} notice={notice} label={[tab.connName, tab.database].filter(Boolean).join(" · ")}>
       {!connected ? <DisconnectedState tab={tab} />
@@ -141,4 +146,4 @@ function WorkspaceContent({ tabId, active }: { tabId: string; active: boolean; }
   }
 
   return <SqlWorkspace tab={tab} />;
-}
+});

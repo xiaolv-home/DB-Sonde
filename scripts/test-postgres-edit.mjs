@@ -1,3 +1,4 @@
+import { loadSrc } from './lib/load-src.mjs';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -20,5 +21,18 @@ try {
   assert.equal((await pg.query(sql, params)).affectedRows, 1);
   params[0] = JSON.stringify({ name: 'restored' }); params[2] = JSON.stringify({ name: null });
   assert.equal((await pg.query(sql, params)).affectedRows, 1, 'SQL NULL optimistic guard works');
+  const { planTableWrite } = loadSrc('pg-write', { 'src/lib/tableWrite.ts': '*' });
+  const target = { kind: 'postgres', connId: 'test', database: 'test', schema: 'public', table: 'items', transactional: true };
+  const columns = [{ name: 'id', dataType: 'bigint', isPrimaryKey: true }, { name: 'name', dataType: 'text' }];
+  const changes = { columns: [], edits: [{ row: 0, column: 1, newValue: "D'Arcy" }], deletes: [1], inserts: [['9007199254740995', null]] };
+  const rows = [['9007199254740993', 'restored'], ['9007199254740992', 'before']];
+  const plan = planTableWrite(target, columns, { rows, columns }, '', changes, key => key);
+  await pg.transaction(async tx => {
+    for (const [i, statement] of plan.statements.entries()) {
+      assert.equal((await tx.query(statement)).affectedRows, plan.expect[i]);
+    }
+  });
+  assert.deepEqual((await pg.query('SELECT id::text id, name FROM items ORDER BY id')).rows,
+    [{id:'9007199254740993',name:"D'Arcy"},{id:'9007199254740995',name:null}]);
   console.log('PostgreSQL edit: actual Rust-generated SQL executes; exact bigint identity, stale value and NULL guards verified.');
 } finally { await pg.close(); rmSync(dir, { recursive: true, force: true }); }

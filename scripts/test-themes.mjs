@@ -37,7 +37,7 @@ const paper = block(':root[data-theme="light"][data-palette="paper"]');
 const palettes = { 墨: dark, 霜: frost, 纸: paper };
 
 // 每套都要把会变的颜色定义全,漏一个就会露出别的主题的色
-const required = ['bg', 'surface', 'surface-2', 'surface-3', 'header', 'popover', 'border', 'border-2', 'grid-line', 'scrim',
+const required = ['bg', 'surface', 'surface-2', 'surface-3', 'header', 'popover', 'border', 'border-2', 'grid-line', 'rail', 'canvas', 'row-alt', 'gutter', 'scrim',
   'text', 'text-2', 'text-3', 'accent', 'accent-2', 'accent-ink', 'accent-soft', 'accent-border',
   'green', 'red', 'red-ink', 'amber', 'sel', 'dirty', 'shadow', 'shadow-sm',
   'c-connection', 'c-database', 'c-table', 'c-schema', 'c-view', 'c-procedure', 'c-function'];
@@ -51,6 +51,10 @@ for (const [name, p] of Object.entries(palettes)) {
   }
   for (const bg of [p['surface-2'], p['surface-3'], p.popover]) {
     assert.ok(contrast(p['text-3'], bg) >= 4.5, `${name} 面板与控件里的说明文字太淡`);
+  }
+  for (const bg of [p.rail, p.canvas, p['row-alt'], p.gutter]) {
+    assert.ok(contrast(p.text, bg) >= 9, `${name} 工作区正文对比度不够`);
+    assert.ok(contrast(p['text-3'], bg) >= 4.5, `${name} 工作区说明文字对比度不够`);
   }
   assert.ok(contrast(p['accent-ink'], p.accent) >= 4.5, `${name} 主按钮文字看不清`);
   assert.ok(contrast(p['red-ink'], p.red) >= 4.5, `${name} 危险按钮文字看不清`);
@@ -76,7 +80,11 @@ assert.ok(/id: "dark"/.test(src) && /id: "light"/.test(src) && /id: "paper"/.tes
 assert.match(src, /root\.removeAttribute\("data-palette"\)/, '切回其他主题要清掉 data-palette');
 assert.match(read('src/features/canvas/CanvasEditor.tsx'), /colorMode=\{themeBase\(theme\)\}/, '画布只认 dark/light,不能把 paper 传进去');
 assert.match(read('src/features/canvas/CanvasWindow.tsx'), /isTheme\(e\.newValue\)/, '画布窗口要能跟上第三套主题');
-assert.match(read('src/store/shellSlice.ts'), /readStoredText<Theme>\("theme", "dark", isTheme\)/, '存下来的主题要按三套校验');
+assert.match(src, /readStoredText<Theme>\("theme", "dark", isTheme\)/, '存下来的主题要按三套校验');
+
+assert.match(read('src/store/shellSlice.ts'), /theme: readStoredTheme\(\)/);
+const entry = read('src/main.tsx');
+assert.match(entry, /applyTheme\(readStoredTheme\(\)\);[\s\S]*void initializeSecureRepositories\(\)/, '启动先应用已存主题');
 
 // 手感底线
 function* cssFiles(dir) {

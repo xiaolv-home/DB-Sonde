@@ -51,7 +51,7 @@ async fn unsafe_integer_primary_key_roundtrips_and_updates_only_selected_row() {
 }
 async fn register(state: &tauri::State<'_, AppState>, pool: DbPool, kind: DbKind, database: &str) {
     let config: ConnectionConfig = serde_json::from_value(json!({"id":"c","name":"fixture","kind":kind,"database":database})).unwrap();
-    state.conns.write().await.insert("c".into(), ActiveConn { kind, pool, current_database: database.into(), config, session_password: None });
+    state.conns.write().await.insert("c".into(), ActiveConn { session: std::sync::Arc::new(()), kind, pool, current_database: database.into(), config, session_password: None });
 }
 #[tokio::test]
 async fn manual_queries_writes_and_reopen_stay_on_selected_database() {

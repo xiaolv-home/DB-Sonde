@@ -24,6 +24,9 @@ export function keywordUpperEdits(
   kind: DbKind | undefined,
   pasted = false,
 ): Edit[] {
+  // 连续输入单词时还没有分隔符,不用从文档开头扫描 SQL 语境。粘贴仍要看词尾。
+  if (!pasted && /^\w+$/.test(doc.sliceString(from, to))) return [];
+
   let start = from;
   while (start > 0 && /\w/.test(doc.sliceString(start - 1, start))) start -= 1;
   const text = doc.sliceString(start, to);

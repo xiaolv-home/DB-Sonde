@@ -177,6 +177,7 @@ pub async fn run_read_only_query(
 pub async fn set_autocommit(
     state: State<'_, AppState>, conn_id: String, enabled: bool, database: Option<String>,
 ) -> AppResult<()> {
+    let _connection_lock = state.connection_changes.lock().await;
     let target = requested_database(&state, &conn_id, database.as_deref()).await?;
     let mut sessions = state.sessions.write().await;
     if enabled {

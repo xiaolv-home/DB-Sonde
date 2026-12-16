@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Loader2, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
+import { useVisibleInterval } from "../hooks/useVisibleInterval";
+import { useI18n } from "../hooks/useI18n";
 import { useConfirm } from "./useConfirm";
 import type { Cell, DbKind, QueryResult } from "../types";
 
@@ -93,9 +95,12 @@ export function noiseKind(p: Proc, kind: DbKind): NoiseKind {
 }
 
 export default function ProcessList({ connId, kind, active = true }: { connId: string; kind: DbKind; active?: boolean }) {
+  const { t } = useI18n();
   const [procs, setProcs] = useState<Proc[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string>();
+  const [actionError, setActionError] = useState<string>();
   const [auto, setAuto] = useState(false);
   const [killing, setKilling] = useState<number | null>(null);
   const { askConfirm, confirmDialog } = useConfirm();
@@ -119,6 +124,8 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
     try {
       const r = await api.listProcesses(connId);
       if (sequence.current !== request) return;
+      setLoaded(true);
+      setActionError(undefined);
       setTruncated(!!r.truncated);
       const ci = {
         id: colOf(r, "ID"),
@@ -155,6 +162,10 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
 
   useEffect(() => {
     setLoading(true);
+    setLoaded(false);
+    setError(undefined);
+    setActionError(undefined);
+    setTruncated(false);
     setProcs([]);
     setPage(0);
     void load();
@@ -165,11 +176,7 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
     return () => { sequence.current++; inFlight.current = null; };
   }, [load]);
 
-  useEffect(() => {
-    if (!auto || !active) return;
-    const timer = window.setInterval(() => void load(), 3000);
-    return () => window.clearInterval(timer);
-  }, [auto, load, active]);
+  useVisibleInterval(load, auto && active && supported ? 3000 : null);
 
   /**
    * 杀一个会话。**先确认,并且把要杀的那个原原本本摆出来**。
@@ -192,12 +199,13 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
     if (!(await askConfirm(`${detail}\n\n杀掉之后这条语句会立刻中断,无法撤销。`, "杀死会话", "杀死"))) return;
 
     const request = sequence.current;
+    setActionError(undefined);
     setKilling(p.id);
     try {
       await api.killProcess(connId, p.id);
       if (sequence.current === request) await load();
     } catch (e) {
-      setError(String(e));
+      setActionError(String(e));
     } finally {
       setKilling(null);
     }
@@ -216,11 +224,11 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
     return <div className="proc-message">SQLite / Oracle 没有可管理的服务端进程。</div>;
 
   return (
-    <div className="proc-panel">
+    <div className="proc-panel" aria-busy={loading}>
       <div className="proc-bar">
         <span className="proc-count">{visible.length} 个会话</span>
         <span className="proc-hint">
-          红色 = 正在跑的查询;想停掉哪个点右侧「杀死」。
+          绿色表示正在执行，红色耗时表示已运行至少 30 秒。
           {hidden > 0 && !showAll ? ` 已折叠 ${hidden} 个系统/复制/空闲会话。` : ""}
         </span>
         <div className="toolbar-spacer" />
@@ -233,16 +241,18 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
           <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> 每 3 秒自动刷新
         </label>
         <button className="btn ghost sm" disabled={loading} onClick={() => void load()}>
-          <RefreshCw size={13} /> 刷新
+          <RefreshCw size={13} className={loading ? "refresh-icon" : undefined} /> 刷新
         </button>
       </div>
 
+      {loaded && error && <div className="object-refresh-error" role="alert">{t("browser.stale")} {error}</div>}
+      {actionError && <div className="object-refresh-error" role="alert">{actionError}</div>}
       {truncated && <div className="proc-notice">会话过多，仅显示按运行时间排序的前 2000 个；SQL 显示前 2048 个字符。</div>}
-      {loading ? (
+      {loading && !loaded ? (
         <div className="proc-message">
           <Loader2 size={18} className="spin" /> 读取会话…
         </div>
-      ) : error ? (
+      ) : error && !loaded ? (
         <div className="proc-message error">{error}</div>
       ) : visible.length === 0 ? (
         <div className="proc-message">{classified.length ? "没有正在活动的会话(其余都是系统/复制/空闲会话,已折叠)。" : "当前没有其它会话。"}</div>
@@ -286,7 +296,7 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
                     <td>
                       <button
                         className="btn danger xs"
-                        disabled={killing === p.id}
+                        disabled={loading || !!error || killing === p.id}
                         onClick={() => void kill(p)}
                         title="强制断开/杀死这个会话"
                       >
@@ -300,7 +310,7 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
           </table>
         </div>
       )}
-      {visible.length > pageSize && !loading && !error && <div className="proc-bar">
+      {visible.length > pageSize && <div className="proc-bar">
         <span>第 {currentPage + 1} / {Math.ceil(visible.length / pageSize)} 页 · 每页 {pageSize} 个会话</span>
         <button className="btn sm" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>上一页</button>
         <button className="btn sm" disabled={(currentPage + 1) * pageSize >= visible.length} onClick={() => setPage(currentPage + 1)}>下一页</button>

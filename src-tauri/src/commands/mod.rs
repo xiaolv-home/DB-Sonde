@@ -16,6 +16,7 @@ pub mod query;
 
 /// One open connection held in memory for the lifetime of the session.
 pub struct ActiveConn {
+    pub session: Arc<()>,
     pub kind: DbKind,
     pub pool: DbPool,
     pub current_database: String,
@@ -28,6 +29,7 @@ pub struct ActiveConn {
 /// Shared application state: the map of currently open connections.
 #[derive(Default)]
 pub struct AppState {
+    connection_changes: Mutex<()>,
     pub conns: RwLock<HashMap<String, ActiveConn>>,
     /// PostgreSQL is database-scoped. Pools opened lazily for sibling databases
     /// are cached separately and removed with their parent connection.
@@ -73,14 +75,14 @@ async fn clear_session(state: &State<'_, AppState>, id: &str) {
 
 /// Clone the pool + engine kind for an open connection, or error if it isn't open.
 async fn pool_for(state: &State<'_, AppState>, id: &str) -> AppResult<(DbKind, DbPool)> {
-    let (kind, pool) = {
+    let (kind, pool, session) = {
         let guard = state.conns.read().await;
         let c = guard
             .get(id)
             .ok_or_else(|| AppError::NotConnected(id.to_string()))?;
-        (c.kind, c.pool.clone())
+        (c.kind, c.pool.clone(), c.session.clone())
     };
-    Ok((kind, revive_if_dead(state, id, pool).await?))
+    Ok((kind, revive_if_dead(state, id, pool, &session).await?))
 }
 
 /// Hand back a pool that can actually run something, reopening a dead Oracle
@@ -99,6 +101,7 @@ async fn revive_if_dead(
     state: &State<'_, AppState>,
     id: &str,
     pool: DbPool,
+    session: &Arc<()>,
 ) -> AppResult<DbPool> {
     let DbPool::Oracle(ref handle) = pool else {
         return Ok(pool);
@@ -111,13 +114,15 @@ async fn revive_if_dead(
         let guard = state.conns.read().await;
         let active = guard
             .get(id)
+            .filter(|active| Arc::ptr_eq(&active.session, session))
             .ok_or_else(|| AppError::NotConnected(id.to_string()))?;
         (active.config.clone(), active.session_password.clone())
     };
     let info = db::connect(&config, password.as_deref()).await?;
-    if let Some(active) = state.conns.write().await.get_mut(id) {
-        active.pool = info.pool.clone();
-    }
+    let mut conns = state.conns.write().await;
+    let active = conns.get_mut(id).filter(|active| Arc::ptr_eq(&active.session, session))
+        .ok_or_else(|| AppError::NotConnected(id.to_string()))?;
+    active.pool = info.pool.clone();
     Ok(info.pool)
 }
 
@@ -130,7 +135,7 @@ async fn pool_for_database(
     id: &str,
     database: Option<&str>,
 ) -> AppResult<(DbKind, DbPool)> {
-    let (kind, primary_pool, current_database, mut config, session_password) = {
+    let (kind, primary_pool, current_database, mut config, session_password, session) = {
         let guard = state.conns.read().await;
         let active = guard
             .get(id)
@@ -141,6 +146,7 @@ async fn pool_for_database(
             active.current_database.clone(),
             active.config.clone(),
             active.session_password.clone(),
+            active.session.clone(),
         )
     };
     let requested = database.filter(|value| !value.is_empty());
@@ -149,20 +155,29 @@ async fn pool_for_database(
     // connected without a default DB otherwise errors "No database selected").
     let scoped = matches!(kind, DbKind::Postgres | DbKind::Mysql | DbKind::Mariadb);
     if !scoped || requested.is_none() || requested == Some(current_database.as_str()) {
-        return Ok((kind, revive_if_dead(state, id, primary_pool).await?));
+        return Ok((kind, revive_if_dead(state, id, primary_pool, &session).await?));
     }
 
     let requested = requested.unwrap_or_default();
     let key = database_pool_key(id, requested);
-    if let Some(pool) = state.database_pools.read().await.get(&key).cloned() {
-        return Ok((kind, pool));
+    {
+        let conns = state.conns.read().await;
+        if !conns.get(id).is_some_and(|active| Arc::ptr_eq(&active.session, &session)) {
+            return Err(AppError::NotConnected(id.to_string()));
+        }
+        if let Some(pool) = state.database_pools.read().await.get(&key).cloned() {
+            return Ok((kind, pool));
+        }
     }
 
     config.database = requested.to_string();
     let info = db::connect(&config, session_password.as_deref()).await?;
-    let pool = info.pool;
-    state.database_pools.write().await.insert(key, pool.clone());
-    Ok((kind, pool))
+    let conns = state.conns.read().await;
+    if !conns.get(id).is_some_and(|active| Arc::ptr_eq(&active.session, &session)) {
+        return Err(AppError::NotConnected(id.to_string()));
+    }
+    let mut pools = state.database_pools.write().await;
+    Ok((kind, pools.entry(key).or_insert(info.pool).clone()))
 }
 
 async fn clear_database_pools(state: &State<'_, AppState>, id: &str) {

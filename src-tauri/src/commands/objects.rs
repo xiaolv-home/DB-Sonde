@@ -29,9 +29,10 @@ pub async fn list_tables(
     conn_id: String,
     database: String,
     schema: String,
+    table: Option<String>,
 ) -> AppResult<Vec<TableInfo>> {
     let (_kind, pool) = pool_for_database(&state, &conn_id, Some(&database)).await?;
-    db::introspect::list_tables(&pool, &database, &schema).await
+    db::introspect::list_tables_filtered(&pool, &database, &schema, table.as_deref()).await
 }
 
 #[tauri::command]

@@ -24,6 +24,6 @@ try {
   const output = execFileSync(join(dir, 'webkit'), [join(dir, 'qa.html')], { encoding: 'utf8', timeout: 45000 });
   const report = JSON.parse(output.trim());
   assert(!report.error, report.error);
-  assert.equal(report.tests.length, 5);
+  assert.equal(report.tests.length, 9);
   report.tests.forEach(test => console.log(test));
 } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -20,6 +20,8 @@ const PAIRED = new Set(["(", ")", "'", "\""]);
 function typedInput(kind: DbKind | undefined) {
   return EditorView.inputHandler.of((view, from, to, text) => {
     if (view.composing) return false; // 组字中:交给下面的 composedInput 收尾
+    // 普通英文按键无需转换,避免长脚本每打一字都复制光标前的全文。
+    if (text.length === 1 && text.charCodeAt(0) < 128) return false;
     const replacement = asciiPunctuationFor(text, view.state.sliceDoc(0, from), kind);
     if (replacement == null) return false;
     // 单个括号 / 引号交给自动配对:和直接敲英文的一样补右边那个、跳过已经补上的

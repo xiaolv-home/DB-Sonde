@@ -53,6 +53,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         &custom(3)?,
         &custom(4)?,
     ])?;
+    #[cfg(target_os = "macos")]
+    let view_menu = crate::display_zoom::macos::view_menu(app)?;
+    #[cfg(not(target_os = "macos"))]
     let view_menu = Submenu::with_items(app, "显示", true, &[&PredefinedMenuItem::fullscreen(app, Some("进入全屏幕"))?])?;
     let window_menu = Submenu::with_items(app, "窗口", true, &[
         &PredefinedMenuItem::minimize(app, Some("最小化"))?,

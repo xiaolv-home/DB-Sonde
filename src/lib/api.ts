@@ -1,3 +1,6 @@
+import { workspaceApi } from "./platform/workspace";
+import { analyticsApi } from "./platform/analytics";
+import { pythonApi } from "./platform/python";
 import { invoke } from "@tauri-apps/api/core";
 import type {
   ColumnInfo,
@@ -9,9 +12,6 @@ import type {
   TableInfo,
   UpdateCellRequest,
 } from "../types";
-import type { DashboardDocument } from "../features/dashboard/domain";
-import type { Dataset } from "../features/datasets/domain";
-import type { DatasetQueryFilter } from "../features/dashboard/query";
 import { inTauri, mockApi } from "./mockBackend";
 
 /** 能从对象树上删除的东西。PostgreSQL 的物化视图也传 view,后端会自己认出来。 */
@@ -68,10 +68,10 @@ export const api = {
   listSchemas: (connId: string, database: string) =>
     inTauri ? invoke<string[]>("list_schemas", { connId, database }) : mockApi.listSchemas(),
 
-  listTables: (connId: string, database: string, schema: string) =>
+  listTables: (connId: string, database: string, schema: string, table?: string) =>
     inTauri
-      ? invoke<TableInfo[]>("list_tables", { connId, database, schema })
-      : mockApi.listTables(),
+      ? invoke<TableInfo[]>("list_tables", { connId, database, schema, table: table ?? null })
+      : mockApi.listTables().then(items => table == null ? items : items.filter(item => item.name === table)),
 
   listColumns: (connId: string, database: string, schema: string, table: string) =>
     inTauri
@@ -119,12 +119,7 @@ export const api = {
   dropObject: (request: { connId: string; objectKind: DropObjectKind; database: string; schema?: string; table?: string; confirmation: string }) =>
     inTauri ? invoke<void>("drop_object", request) : Promise.reject(new Error("删除对象仅支持桌面端真实连接")),
 
-  /** 链路画布单独开一个系统窗口(已开着就拉到前面,并通知切到指定画布) */
-  openCanvasWindow: (focusId?: string) => invoke<void>("open_canvas_window", { focusId: focusId ?? null }),
-  loadCanvases: () => inTauri ? invoke<unknown>("load_canvases") : Promise.resolve(null),
-  saveCanvases: (documents: unknown) => inTauri ? invoke<void>("save_canvases", { documents }) : Promise.resolve(),
-  loadCanvasHistory: () => inTauri ? invoke<unknown>("load_canvas_history") : Promise.resolve(null),
-  saveCanvasHistory: (history: unknown) => inTauri ? invoke<void>("save_canvas_history", { history }) : Promise.resolve(),
+  ...workspaceApi,
 
   planColumnChange: (target: ColumnTarget, change: ColumnChange) =>
     inTauri ? invoke<ColumnChangePlan>("plan_column_change", { ...target, column: target.column ?? null, change })
@@ -139,57 +134,7 @@ export const api = {
   killProcess: (connId: string, id: number) =>
     inTauri ? invoke<void>("kill_process", { connId, id }) : Promise.resolve(),
 
-  runReadOnlyQuery: (
-    connId: string,
-    database: string | undefined,
-    sql: string,
-    maxRows?: number,
-    filters: DatasetQueryFilter[] = [],
-    /** 超时秒数。不传按后端默认 30 秒(看板交互);AI 分析这类后台活自己传大的。 */
-    timeoutSecs?: number,
-  ) =>
-    inTauri
-      ? invoke<QueryResult>("run_read_only_query", {
-          connId,
-          database: database || null,
-          sql,
-          maxRows: maxRows ?? null,
-          filters,
-          timeoutSecs: timeoutSecs ?? null,
-        })
-      : mockApi.runReadOnlyQuery(connId, sql, filters),
-
-  /** 看板存盘的文件路径(仅桌面端)。界面上用来回答「保存的东西在哪」。 */
-  dashboardStoragePath: (): Promise<string> =>
-    inTauri ? invoke<string>("dashboard_storage_path") : Promise.resolve("浏览器本地存储(开发模式)"),
-
-  listDashboards: () =>
-    inTauri ? invoke<DashboardDocument[]>("list_dashboards") : mockApi.listDashboards(),
-
-  saveDashboard: (document: DashboardDocument) =>
-    inTauri
-      ? invoke<DashboardDocument>("save_dashboard", { document })
-      : mockApi.saveDashboard(document),
-
-  publishDashboard: (document: DashboardDocument) =>
-    inTauri
-      ? invoke<DashboardDocument>("publish_dashboard", { document })
-      : mockApi.publishDashboard(document),
-
-  listDashboardVersions: (id: string) =>
-    inTauri
-      ? invoke<DashboardDocument[]>("list_dashboard_versions", { id })
-      : mockApi.listDashboardVersions(id),
-
-  deleteDashboard: (id: string) =>
-    inTauri ? invoke<void>("delete_dashboard", { id }) : mockApi.deleteDashboard(id),
-
-  listDatasets: () =>
-    inTauri ? invoke<Dataset[]>("list_datasets") : mockApi.listDatasets(),
-  saveDataset: (dataset: Dataset) =>
-    inTauri ? invoke<Dataset>("save_dataset", { dataset }) : mockApi.saveDataset(dataset),
-  deleteDataset: (id: string) =>
-    inTauri ? invoke<void>("delete_dataset", { id }) : mockApi.deleteDataset(id),
+  ...analyticsApi,
 
   updateCell: (request: UpdateCellRequest) =>
     inTauri
@@ -223,84 +168,6 @@ export const api = {
   createDemo: () =>
     inTauri ? invoke<ConnectionConfig>("create_demo") : mockApi.createDemo(),
 
-  // ---- Python workbench ----
-  pythonStatus: () =>
-    inTauri ? invoke<PyStatus>("python_status") : Promise.resolve(NO_PY),
-  pythonEnsure: () =>
-    inTauri ? invoke<PyStatus>("python_ensure") : Promise.resolve(NO_PY),
-  pythonInstall: () =>
-    inTauri ? invoke<PyStatus>("python_install") : Promise.resolve(NO_PY),
-  pythonRun: (runId: string, path: string) =>
-    inTauri ? invoke<void>("python_run", { req: { runId, path } }) : Promise.reject(new Error("需在桌面版运行")),
-  pythonStop: (runId: string) =>
-    inTauri ? invoke<void>("python_stop", { runId }) : Promise.resolve(),
-  pyWorkspaceDir: () =>
-    inTauri ? invoke<string>("py_workspace_dir") : Promise.resolve(""),
-  pyListFiles: () =>
-    inTauri ? invoke<PyFile[]>("py_list_files") : Promise.resolve([] as PyFile[]),
-  /** 按扩展名列工作区文件(如导出的看板 .html)。 */
-  workspaceListFiles: (ext: string) =>
-    inTauri ? invoke<PyFile[]>("workspace_list_files", { ext }) : Promise.resolve([] as PyFile[]),
-  pyReadFile: (path: string) =>
-    inTauri ? invoke<string>("py_read_file", { path }) : Promise.resolve(""),
-  pyWriteFile: (path: string, content: string) =>
-    inTauri ? invoke<void>("py_write_file", { path, content }) : Promise.resolve(),
-  pyNewFile: (name?: string) =>
-    inTauri ? invoke<PyFile>("py_new_file", { name: name ?? null }) : Promise.reject(new Error("需在桌面版运行")),
-  pyDeleteFile: (path: string) =>
-    inTauri ? invoke<void>("py_delete_file", { path }) : Promise.resolve(),
-  pyRenameFile: (path: string, newName: string) =>
-    inTauri ? invoke<PyFile>("py_rename_file", { path, newName }) : Promise.reject(new Error("需在桌面版运行")),
-  pyPipInstall: (runId: string, packages: string[]) =>
-    inTauri ? invoke<void>("py_pip_install", { runId, packages }) : Promise.reject(new Error("需在桌面版运行")),
-  pyPlaywrightInstall: (runId: string) =>
-    inTauri ? invoke<void>("py_playwright_install", { runId }) : Promise.reject(new Error("需在桌面版运行")),
-  pyReadImage: (path: string) =>
-    inTauri ? invoke<string>("py_read_image", { path }) : Promise.resolve(""),
-  pyLint: (path: string) =>
-    inTauri ? invoke<PyLintIssue[]>("py_lint", { path }) : Promise.resolve([] as PyLintIssue[]),
-  pyComplete: (source: string, line: number, col: number) =>
-    inTauri ? invoke<PyCompletion[]>("py_complete", { source, line, col }) : Promise.resolve([] as PyCompletion[]),
+  ...pythonApi,
 };
-
-export interface PyLintIssue {
-  line: number;
-  col: number;
-  code: string;
-  message: string;
-}
-export interface PyCompletion {
-  label: string;
-  kind: string;
-  apply: string;
-}
-
-export interface PyStatus {
-  installed: boolean;
-  extracting: boolean;
-  bundled: boolean;
-  /** 没内置时,这个平台能不能一键下载(有预建运行时且校验和已配置)。 */
-  downloadable: boolean;
-  /** 下载进度 0-100;解压阶段看 extracting。 */
-  progress: number;
-  version: string;
-  python: string | null;
-  workspace: string;
-  error: string | null;
-}
-export interface PyFile {
-  name: string;
-  path: string;
-  size: number;
-}
-const NO_PY: PyStatus = {
-  installed: false,
-  extracting: false,
-  bundled: false,
-  downloadable: false,
-  progress: 0,
-  version: "",
-  python: null,
-  workspace: "",
-  error: "需在桌面版(Tauri)中运行",
-};
+export type { PyLintIssue, PyCompletion, PyStatus, PyFile } from "./platform/python";

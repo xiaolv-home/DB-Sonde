@@ -5,16 +5,19 @@ import {
   Columns3,
   Copy,
   Download,
+  FileSpreadsheet,
+  Gauge,
   LineChart,
   Sparkles,
   TableProperties
 } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import GridWindowEnabled from "./GridWindowContext";
+import { lazy, Suspense, useContext, useEffect, useMemo, useState } from "react";
 import { useAi } from "../features/ai/aiStore";
 import { useI18n } from "../hooks/useI18n";
 import { tryWriteClipboardText } from "../lib/clipboard";
 import { exportResultFile, serializeResult } from "../lib/export";
-import { applySortFilter, EMPTY_RESULT_VIEW, eqCells, reconcileResultView, resultViewKey, type FilterOp, type ResultView } from "../lib/queryResultView";
+import { applySortFilter, EMPTY_RESULT_VIEW, eqCells, reconcileResultView, rememberView, resultViewKey, type FilterOp, type ResultView } from "../lib/queryResultView";
 import { matchesPreviewExecution } from "../lib/tableEditing";
 import { useApp } from "../store/appStore";
 import type { QueryTab } from "../store/appTypes";
@@ -24,12 +27,15 @@ import SqlRunStatus from "./SqlRunStatus";
 import TableStructure from "./TableStructure";
 
 const ChartView = lazy(() => import("./ChartView"));
+const ExplainPanel = lazy(() => import("./ExplainPanel"));
 
 
 export default function QueryResults({ tab, height, collapsed = false }: { tab: QueryTab; height: number; collapsed?: boolean; }) {
   const { t } = useI18n();
   const tabId = tab.id;
   const activeTabId = tabId;
+  const connection = useApp(state => state.meta[tab.connId]);
+  const connKind = connection?.kind;
   const dirty = useApp(state => !!state.dirtyTabs[tab.id] || !!tab.savingEdits);
   const [views, setViews] = useState<Record<string, ResultView>>({});
   const [selectedSets, setSelectedSets] = useState<Record<string, number>>({});
@@ -43,19 +49,19 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
   const resultSort = view.sort;
   const resultFilters = view.filters;
   useEffect(() => {
-    if (view !== storedView) setViews(previous => ({ ...previous, [viewKey]: view }));
+    if (view !== storedView) setViews(previous => rememberView(previous, viewKey, view));
   }, [view, storedView, viewKey]);
   const changeView = (update: (current: ResultView) => ResultView) =>
     setViews(previous => {
       const current = previous[viewKey] ?? EMPTY_RESULT_VIEW;
-      return { ...previous, [viewKey]: update(rawResult ? reconcileResultView(current, rawResult) : current) };
+      return rememberView(previous, viewKey, update(rawResult ? reconcileResultView(current, rawResult) : current));
     });
   const setResultSort = (sort: ResultView["sort"]) => changeView(current => ({ ...current, sort }));
   const setResultFilters = (update: ResultView["filters"] | ((current: ResultView["filters"]) => ResultView["filters"])) =>
     changeView(current => ({ ...current, filters: typeof update === "function" ? update(current.filters) : update }));
   const setResultSetIndex = (index: number) => {
     if (dirty) return;
-    setSelectedSets(previous => ({ ...previous, [executionKey]: index }));
+    setSelectedSets(previous => rememberView(previous, executionKey, index));
   };
   // 从表打开的查询标签带着那张表的列信息,表头悬停时显示列注释
   const tableColumns = tab.tableContext?.columns;
@@ -64,12 +70,14 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
     : undefined, [tableColumns]);
   const reportDirty = useMemo(() => (value: boolean) => useApp.getState().setTabDirty(tabId, value), [tabId]);
   // Editable rows must retain their original indexes and refer to the exact preview SQL.
-  const editablePreview = !tab.running && resultSetIndex === 0 && !!tab.tableContext?.editable &&
+  const editablePreview = (!tab.rolledBack || dirty) && !tab.running && resultSetIndex === 0 && !!tab.tableContext?.editable &&
+    !!connection && connection === tab.resultConnection && tab.database === tab.tableContext.database &&
     tab.sql.trim() === tab.tableContext.previewSql.trim() &&
     matchesPreviewExecution(executedSql, tab.tableContext.previewSql, useApp.getState().meta[tab.connId]?.kind);
-  const result = useMemo(() => rawResult && !editablePreview
+  const keepGrid = useContext(GridWindowEnabled);
+  const result = useMemo(() => keepGrid && rawResult && !editablePreview
     ? applySortFilter(rawResult, resultSort, resultFilters) : rawResult,
-    [rawResult, editablePreview, resultSort, resultFilters]);
+    [keepGrid, rawResult, editablePreview, resultSort, resultFilters]);
   return (
     <div
       className={`results${collapsed ? " collapsed" : ""}`}
@@ -81,7 +89,8 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
             <button
               key={`${index}:${execution.sql.slice(0, 24)}`}
               disabled={dirty && tab.activeExecutionIndex !== index}
-              className={tab.activeExecutionIndex === index ? "on" : ""}
+              className="result-control"
+              aria-pressed={tab.activeExecutionIndex === index}
               onClick={() => useApp.getState().selectExecution(tab.id, index)}
               title={execution.sql}
             >
@@ -92,85 +101,85 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
         </div>
       )}
       <div className="results-bar">
-        <div className="seg">
+        {tab.rolledBack && <span className="muted" role="status">{t("tx.reviewRollback")}</span>}
+        <div className="results-views">
           <button
-            className={tab.view === "grid" ? "on" : ""}
+            className="result-control"
+            aria-pressed={tab.view === "grid"}
             onClick={() => useApp.getState().setTabView(tab.id, "grid")}
           >
             <TableProperties size={13} /> {t("query.grid")}
           </button>
           <button
-            className={tab.view === "chart" ? "on" : ""}
+            className="result-control"
+            aria-pressed={tab.view === "chart"}
             onClick={() => useApp.getState().setTabView(tab.id, "chart")}
           >
             <LineChart size={13} /> {t("query.chart")}
           </button>
           {tab.tableContext && (
             <button
-              className={tab.view === "structure" ? "on" : ""}
+              className="result-control"
+              aria-pressed={tab.view === "structure"}
               onClick={() => useApp.getState().setTabView(tab.id, "structure")}
             >
               <Columns3 size={13} /> {t("query.structure")}
             </button>
           )}
+          {(tab.explainPlan || tab.explaining || tab.explainError || tab.view === "explain") && (
+            <button
+              className="result-control"
+              aria-pressed={tab.view === "explain"}
+              onClick={() => useApp.getState().setTabView(tab.id, "explain")}
+            >
+              <Gauge size={13} /> {t("query.explain")}
+            </button>
+          )}
         </div>
 
         {result && result.columns.length > 0 && (
-          <button
-            className="btn ghost sm"
-            title={t("query.copyCsvTitle")}
-            onClick={async () => {
-              const copied = await tryWriteClipboardText(serializeResult(result, "csv"));
-              useApp.getState().showToast(copied
-                ? { kind: "success", text: t("query.csvCopied") }
-                : { kind: "error", text: "复制失败，请检查剪贴板访问权限" });
-            }}
-          >
-            <Copy size={13} /> {t("query.copyCsv")}
-          </button>
-        )}
-
-        {result && result.columns.length > 0 && (
-          <>
+          <div className="result-actions">
             <button
-              className="btn ghost sm"
-              title={t("query.exportCsv")}
+              type="button"
+              className="result-control"
+              title={t("query.copyCsvTitle")}
+              aria-label={t("query.copyCsv")}
               onClick={async () => {
-                try {
-                  const path = await exportResultFile(result, "csv", tab.title);
-                  useApp.getState().showToast({
-                    kind: "success",
-                    text: path
-                      ? t("query.savedTo", { path })
-                      : t("query.downloadStarted", { format: "CSV" }),
-                  });
-                } catch (error) {
-                  useApp.getState().showToast({ kind: "error", text: String(error) });
-                }
+                const copied = await tryWriteClipboardText(serializeResult(result, "csv"));
+                useApp.getState().showToast(copied
+                  ? { kind: "success", text: t("query.csvCopied") }
+                  : { kind: "error", text: "复制失败，请检查剪贴板访问权限" });
               }}
             >
-              <Download size={13} /> {t("query.exportCsv")}
+              <Copy size={13} /> <span className="result-action-label">{t("query.copyCsv")}</span>
             </button>
-            <button
-              className="btn ghost sm"
-              title={t("query.exportJson")}
-              onClick={async () => {
-                try {
-                  const path = await exportResultFile(result, "json", tab.title);
-                  useApp.getState().showToast({
-                    kind: "success",
-                    text: path
-                      ? t("query.savedTo", { path })
-                      : t("query.downloadStarted", { format: "JSON" }),
-                  });
-                } catch (error) {
-                  useApp.getState().showToast({ kind: "error", text: String(error) });
-                }
-              }}
-            >
-              <Braces size={13} /> {t("query.exportJson")}
-            </button>
-          </>
+            {([
+              { format: "csv", label: t("query.exportCsv"), icon: Download, name: "CSV" },
+              { format: "xlsx", label: t("query.exportXlsx"), icon: FileSpreadsheet, name: "Excel" },
+              { format: "json", label: t("query.exportJson"), icon: Braces, name: "JSON" },
+            ] as const).map(({ format, label, icon: Icon, name }) => (
+              <button
+                key={format}
+                type="button"
+                className="result-control"
+                title={label}
+                aria-label={label}
+                onClick={async () => {
+                  try {
+                    const path = await exportResultFile(result, format, tab.title);
+                    useApp.getState().showToast({
+                      kind: "success",
+                      text: path ? t("query.savedTo", { path }) : t("query.downloadStarted", { format: name }),
+                    });
+                  } catch (error) {
+                    useApp.getState().showToast({ kind: "error", text: String(error) });
+                  }
+                }}
+              >
+                <Icon size={13} /> <span className="result-action-label">{label}</span>
+              </button>
+            ))}
+          </div>
         )}
 
         <div className="results-meta">
@@ -193,10 +202,30 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
         </button>
       </div>
 
-      {tab.result?.additionalResults?.length ? <div className="routine-results-tabs">{[tab.result, ...tab.result.additionalResults].map((_, i) => <button className={`btn sm ${resultSetIndex === i ? "primary" : "ghost"}`} key={i} disabled={dirty && resultSetIndex !== i} onClick={() => setResultSetIndex(i)}>结果 {i + 1}</button>)}</div> : null}
+      {!!tab.result?.additionalResults?.length && (
+        <div className="result-set-tabs">
+          {[tab.result, ...tab.result.additionalResults].map((_, index) => (
+            <button key={index} type="button" className="result-control" aria-pressed={resultSetIndex === index}
+              disabled={dirty && resultSetIndex !== index} onClick={() => setResultSetIndex(index)}>
+              {t("query.result", { number: index + 1 })}
+            </button>
+          ))}
+        </div>
+      )}
       <div className="results-body" aria-busy={tab.running}>
         <SqlRunStatus tab={tab} />
-        {tab.view === "structure" && tab.tableContext ? (
+        {tab.view === "explain" ? (
+          <Suspense fallback={<div className="result-placeholder">{t("query.explainRunning")}</div>}>
+            <ExplainPanel
+              connId={tab.connId}
+              database={tab.database}
+              kind={connKind}
+              plan={tab.explainPlan}
+              loading={tab.explaining}
+              error={tab.explainError}
+            />
+          </Suspense>
+        ) : tab.view === "structure" && tab.tableContext ? (
           <TableStructure context={tab.tableContext} />
         ) : tab.error ? (
           <div className="result-error">
@@ -218,7 +247,7 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
             {!tab.running && t("query.runToSee")}
           </div>
         ) : result.columns.length === 0 ? (
-          <div className="result-placeholder">{result.message ?? t("query.statementExecuted")}</div>
+          <div className="result-placeholder">{result.message ?? t(result.rowsAffected == null ? "query.emptyResult" : "query.statementExecuted")}</div>
         ) : tab.view === "chart" ? (
           <Suspense fallback={<div className="result-placeholder">{t("query.loadingChart")}</div>}>
             <ChartView
@@ -241,13 +270,13 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
               ? {}
               : {
                 sort: resultSort,
-                onSortColumn: (column: string, dir: "asc" | "desc") => setResultSort({ column, dir }),
+                onSortColumn: (column: string, dir: "asc" | "desc", columnIndex: number) => setResultSort({ column, dir, columnIndex }),
                 onClearSort: () => setResultSort(null),
-                onFilterByValue: (column: string, value: Cell, op: FilterOp) =>
+                onFilterByValue: (column: string, value: Cell, op: FilterOp, columnIndex: number) =>
                   setResultFilters((f) =>
-                    f.some((x) => x.column === column && x.op === op && eqCells(x.value, value))
+                    f.some((x) => x.column === column && x.columnIndex === columnIndex && x.op === op && eqCells(x.value, value))
                       ? f
-                      : [...f, { column, op, value }],
+                      : [...f, { column, columnIndex, op, value }],
                   ),
                 onClearFilter: () => setResultFilters([]),
                 hasFilter: resultFilters.length > 0,

@@ -1,3 +1,4 @@
+import { publishTableDetails } from "./tableMetadata";
 import { nanoid } from "nanoid";
 import { translate } from "../i18n";
 import { api } from "../lib/api";
@@ -11,6 +12,9 @@ type WorkspaceSlice = AppSlice<
   | "tabs"
   | "savedQueries"
   | "dirtyTabs"
+  | "renamePythonFile"
+  | "publishTableInfo"
+  | "setTabTask"
   | "setTabDirty"
   | "closeRequests"
   | "resolveCloseRequest"
@@ -42,6 +46,21 @@ export const createWorkspaceSlice: WorkspaceSlice = (set, get) => ({
     tabs: initialWorkspace.tabs,
     savedQueries: initialSavedQueries,
     dirtyTabs: {},
+    renamePythonFile(path, file) {
+        set(s => ({ tabs: s.tabs.map(tab => tab.kind === "python" && tab.path === path
+            ? { ...tab, path: file.path, title: file.name.replace(/\.py$/i, "") } : tab) }));
+    },
+    publishTableInfo(id, expected, fresh) {
+        set(s => publishTableDetails(s.tabs, s.nodes, id, expected, fresh));
+    },
+    setTabTask(id, active) {
+        set(s => ({ tabs: s.tabs.map(tab => {
+            if (tab.id !== id) return tab;
+            if (tab.kind === "table") return { ...tab, savingEdits: active };
+            if (tab.kind === "python" || tab.kind === "routine") return { ...tab, running: active };
+            return tab;
+        }) }));
+    },
     setTabDirty(id, dirty) {
         if (!!get().dirtyTabs[id] === dirty)
             return;
@@ -54,12 +73,20 @@ export const createWorkspaceSlice: WorkspaceSlice = (set, get) => ({
     },
     activeTabId: initialWorkspace.activeTabId,
     setTabDatabase(tabId, database) {
-        set((s) => ({
-            tabs: s.tabs.map((t) => (t.id === tabId && t.kind === "query" ? { ...t, database } : t)),
+        const tab = get().tabs.find(t => t.id === tabId);
+        if (!tab || tab.kind !== "query" || tab.database === database || tab.running || tab.explaining || tab.savingEdits || get().autocommit[tab.connId] === false) return;
+        if (get().dirtyTabs[tabId]) {
+            get().showToast({ kind: "warn", text: translate(get().language, "query.saveEditsBeforeSwitch") });
+            return;
+        }
+        set(s => ({
+            tabs: s.tabs.map(t => t.id === tabId && t.kind === "query" ? {
+                ...t, database, result: undefined, resultConnection: undefined, error: undefined,
+                executions: [], activeExecutionIndex: 0, runProgress: undefined,
+                explainPlan: undefined, explainError: undefined,
+            } : t),
         }));
-        const tab = get().tabs.find((t) => t.id === tabId);
-        if (tab && "connId" in tab)
-            void get().loadCatalog(tab.connId, database);
+        void get().loadCatalog(tab.connId, database);
     },
     renameTab(tabId, name) {
         const finalName = name.trim();
@@ -291,7 +318,7 @@ export const createWorkspaceSlice: WorkspaceSlice = (set, get) => ({
         const tab: RoutineTab = { kind: "routine", id: nanoid(8), connId: node.connId, connName: get().connections.find(c => c.id === node.connId)?.name ?? node.connId, database, schema, routineName: node.label, routineKind, title: node.label };
         set(s => ({ tabs: [...s.tabs, tab], activeTabId: tab.id }));
     },
-    openTableInspector(node) {
+    openTableInspector(node, options) {
         const database = node.database ?? get().meta[node.connId]?.currentDatabase ?? "main";
         const schema = node.schema ?? (get().meta[node.connId]?.kind === "sqlite" ? "main" : "");
         const table = node.table ?? node.label;
@@ -301,7 +328,11 @@ export const createWorkspaceSlice: WorkspaceSlice = (set, get) => ({
             tab.schema === schema &&
             tab.table === table);
         if (existing) {
-            set({ activeTabId: existing.id });
+            set(s => ({
+                activeTabId: existing.id,
+                tabs: options?.refresh ? s.tabs.map(tab => tab.kind === "table" && tab.id === existing.id
+                    ? { ...tab, dataRevision: (tab.dataRevision ?? 0) + 1 } : tab) : s.tabs,
+            }));
             return;
         }
         const conn = get().connections.find((item) => item.id === node.connId);
@@ -365,7 +396,11 @@ export const createWorkspaceSlice: WorkspaceSlice = (set, get) => ({
             return;
         }
         const tab = get().tabs.find(t => t.id === id);
-        if (tab?.kind === "query" && tab.savingEdits) {
+        if (tab?.kind === "python" && tab.running) {
+            get().showToast({ kind: "warn", text: translate(get().language, "python.busy") });
+            return;
+        }
+        if ((tab?.kind === "query" || tab?.kind === "table") && tab.savingEdits) {
             get().showToast({ kind: "warn", text: "表格修改正在保存，请等待完成后关闭" });
             return;
         }

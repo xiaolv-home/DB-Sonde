@@ -1,0 +1,89 @@
+/* Query result chrome. Grid and chart content use their own styles. */
+.results {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--divider);
+  background: var(--surface);
+  min-height: 0;
+  container: sql-results / inline-size;
+}
+.execution-tabs,
+.result-set-tabs {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  overflow-x: auto;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+}
+.results-views,
+.result-actions {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  white-space: nowrap;
+}
+.result-actions {
+  padding-inline-start: 6px;
+  border-inline-start: 1px solid var(--divider);
+}
+.result-control {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--size-ui);
+  white-space: nowrap;
+  cursor: default;
+}
+.result-control:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
+.result-control[aria-pressed="true"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.result-control:disabled { color: var(--text-3); opacity: .65; }
+.result-control > svg { flex: none; }
+.execution-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+}
+.execution-dot.ok { background: var(--green); }
+.execution-dot.error { background: var(--red); }
+.results-meta {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  color: var(--text-3);
+  font-size: var(--size-meta);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 0;
+}
+.results-meta span { overflow: hidden; text-overflow: ellipsis; }
+.results-meta .warn { color: var(--amber); }
+@container sql-results (max-width: 700px) {
+  .results-bar { padding-inline: 7px; gap: 4px 6px; }
+  .result-actions .result-control { width: 28px; padding: 0; }
+  .result-actions .result-action-label { display: none; }
+  .results-meta { gap: 6px; }
+}
+.results-body { flex: 1; min-height: 0; position: relative; }
+.results.collapsed { flex: 0 0 auto; height: auto; }
+.results.collapsed :is(.results-body, .execution-tabs, .result-set-tabs) { display: none; }
+.pane-toggle { flex: 0 0 auto; margin-inline-start: 2px; }

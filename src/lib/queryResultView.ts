@@ -2,8 +2,8 @@ import type { Cell, QueryResult } from "../types";
 import { compareText } from "./collate";
 
 export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "like";
-export interface FilterCond { column: string; op: FilterOp; value: Cell; }
-export interface GridSort { column: string; dir: "asc" | "desc"; }
+export interface FilterCond { column: string; columnIndex?: number; op: FilterOp; value: Cell; }
+export interface GridSort { column: string; columnIndex?: number; dir: "asc" | "desc"; }
 export interface ResultView { sort: GridSort | null; filters: FilterCond[]; }
 export const EMPTY_RESULT_VIEW: ResultView = { sort: null, filters: [] };
 const isNull = (value: Cell) => value === null || value === undefined;
@@ -19,8 +19,24 @@ function decimal(value: Cell) {
   const digits = match[2].replace(".", "").replace(/^0+/, "") || "0";
   return { sign: digits === "0" ? 0 : match[1] === "-" ? -1 : 1, digits, order: digits.length + exponent - fraction };
 }
+// 无前导零的整数、同精度定点数可以直接比较位数与字符,不创建中间数字串。
+const plainDecimal = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
 export function compareCells(a: Cell, b: Cell): number {
   if (isNull(a) || isNull(b)) return isNull(a) ? isNull(b) ? 0 : 1 : -1;
+  if (a === b) return 0;
+  if (typeof a === "number" && typeof b === "number" && Number.isFinite(a) && Number.isFinite(b)) {
+    return a < b ? -1 : 1;
+  }
+  if (typeof a === "string" && typeof b === "string" && (a[0] === "-") === (b[0] === "-")
+      && plainDecimal.test(a) && plainDecimal.test(b)) {
+    const dotA = a.indexOf("."), dotB = b.indexOf(".");
+    const scaleA = dotA < 0 ? 0 : a.length - dotA - 1;
+    const scaleB = dotB < 0 ? 0 : b.length - dotB - 1;
+    if (scaleA === scaleB) {
+      const order = a.length === b.length ? (a < b ? -1 : 1) : Math.sign(a.length - b.length);
+      return a[0] === "-" ? -order : order;
+    }
+  }
   const left = decimal(a), right = decimal(b);
   if (left && right) {
     if (left.sign !== right.sign) return left.sign - right.sign;
@@ -30,6 +46,7 @@ export function compareCells(a: Cell, b: Cell): number {
     const l = left.digits.padEnd(width, "0"), r = right.digits.padEnd(width, "0");
     return (l === r ? 0 : l < r ? -1 : 1) * left.sign;
   }
+  if (left || right) return left ? -1 : 1;
   // 文本比较走 lib/collate 的那一份 —— 原来是系统默认语言、没有 numeric,
   // 跟看板表格/图表的顺序对不上(同一列网点名两个地方两种排法)。
   return compareText(String(a), String(b));
@@ -37,12 +54,16 @@ export function compareCells(a: Cell, b: Cell): number {
 export function eqCells(a: Cell, b: Cell): boolean {
   if (isNull(a) || isNull(b)) return isNull(a) && isNull(b);
   if (typeof a === "boolean" || typeof b === "boolean") return a === b;
-  if (typeof a === "number" || typeof b === "number") return !!decimal(a) && !!decimal(b) && compareCells(a, b) === 0;
+  if (typeof a === "number" || typeof b === "number") {
+    if (typeof a === "number" && !Number.isFinite(a)) return false;
+    if (typeof b === "number" && !Number.isFinite(b)) return false;
+    return compareCells(a, b) === 0;
+  }
   return typeof a === "object" || typeof b === "object" ? JSON.stringify(a) === JSON.stringify(b) : String(a) === String(b);
 }
 export function matchFilter(cell: Cell, op: FilterOp, value: Cell): boolean {
   if (op === "=") return eqCells(cell, value);
-  if (op === "<>") return !eqCells(cell, value);
+  if (op === "<>") return isNull(value) ? !isNull(cell) : !isNull(cell) && !eqCells(cell, value);
   if (isNull(cell) || isNull(value)) return false;
   if (op === "like") return String(cell).toLowerCase().includes(String(value).toLowerCase());
   const order = compareCells(cell, value);
@@ -50,29 +71,47 @@ export function matchFilter(cell: Cell, op: FilterOp, value: Cell): boolean {
 }
 /** Drop only references to missing columns; refreshing data retains valid view settings. */
 export function reconcileResultView(view: ResultView, result: QueryResult): ResultView {
-  const names = new Set(result.columns.map(column => column.name));
-  const sort = view.sort && names.has(view.sort.column) ? view.sort : null;
-  const filters = view.filters.filter(filter => names.has(filter.column));
+  const exists = (ref: GridSort | FilterCond) => resolveColumn(result, ref) >= 0;
+  const sort = view.sort && exists(view.sort) ? view.sort : null;
+  const filters = view.filters.filter(exists);
   return sort === view.sort && filters.length === view.filters.length ? view : { sort, filters };
 }
+/** Retain recent filter/sort settings only, independent of the query results. */
+export function rememberView<T>(previous: Record<string, T>, key: string, value: T, limit = 24) {
+  if (limit < 1) return {} as Record<string, T>;
+  const entries = Object.entries(previous).filter(([id]) => id !== key);
+  return { ...Object.fromEntries(entries.slice(Math.max(0, entries.length - limit + 1))), [key]: value } as Record<string, T>;
+}
+
 export function resultViewKey(sql: string, execution: number, resultSet = 0): string {
   return JSON.stringify([sql, execution, resultSet]);
 }
+function resolveColumn(result: QueryResult, ref: GridSort | FilterCond): number {
+  if (ref.columnIndex != null) return result.columns[ref.columnIndex]?.name === ref.column ? ref.columnIndex : -1;
+  return result.columns.findIndex(column => column.name === ref.column);
+}
+
 /** Presentation only: immutable rows, no query execution or platform dependency. */
 export function applySortFilter(result: QueryResult, sort: GridSort | null, filters: FilterCond[]): QueryResult {
   if (!sort && !filters.length) return result;
-  const columnIndex = (name: string) => result.columns.findIndex(column => column.name === name);
-  let rows = result.rows;
-  for (const filter of filters) {
-    const index = columnIndex(filter.column);
-    if (index >= 0) rows = rows.filter(row => matchFilter(row[index], filter.op, filter.value));
-  }
-  if (sort) {
-    const index = columnIndex(sort.column);
-    if (index >= 0) rows = [...rows].sort((a, b) => {
-      // NULL stays last for either direction, matching the grid's empty-value policy.
-      const order = compareCells(a[index], b[index]);
-      return isNull(a[index]) || isNull(b[index]) ? order : order * (sort.dir === "asc" ? 1 : -1);
+  const conditions = filters.map(filter => ({ index: resolveColumn(result, filter), filter }))
+    .filter(condition => condition.index >= 0);
+  const sortIndex = sort ? resolveColumn(result, sort) : -1;
+  if (!conditions.length && sortIndex < 0) return result;
+
+  // 筛选只走一遍。筛选或切片都会产生独立数组,排序时可直接复用。
+  const rows = conditions.length ? result.rows.filter(row => {
+    for (const { index, filter } of conditions) {
+      if (!matchFilter(row[index], filter.op, filter.value)) return false;
+    }
+    return true;
+  }) : result.rows.slice();
+  if (sort && sortIndex >= 0) {
+    const direction = sort.dir === "asc" ? 1 : -1;
+    rows.sort((a, b) => {
+      const left = a[sortIndex], right = b[sortIndex];
+      const order = compareCells(left, right);
+      return isNull(left) || isNull(right) ? order : order * direction;
     });
   }
   return { ...result, rows };

@@ -4,9 +4,13 @@
 @import "./styles/tokens.css";
 @import "./styles/syntax.css";
 @import "./styles/shell.css";
+@import "./styles/context-menu.css";
 @import "./styles/sidebar.css";
 @import "./styles/python.css";
 @import "./styles/tabs.css";
 @import "./styles/workspaces.css";
+@import "./styles/table-inspector.css";
+@import "./styles/table-data.css";
 @import "./styles/editor.css";
+@import "./styles/sql-result.css";
 @import "./styles/results.css";

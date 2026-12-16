@@ -8,7 +8,7 @@ import {
   isSyntaxTheme,
   type SyntaxTheme,
 } from "./syntaxThemes";
-import { applyTheme, isTheme, type Theme } from "./themes";
+import { applyTheme, readStoredTheme } from "./themes";
 type ShellSlice = AppSlice<
   | "theme"
   | "syntaxTheme"
@@ -44,7 +44,7 @@ function storeWhenSettled(key: string, value: string, onError: (error: unknown) 
 }
 
 export const createShellSlice: ShellSlice = (set, get) => ({
-    theme: readStoredText<Theme>("theme", "dark", isTheme),
+    theme: readStoredTheme(),
     syntaxTheme: readStoredText<SyntaxTheme>("syntaxTheme", DEFAULT_SYNTAX_THEME, isSyntaxTheme),
     language: getStoredLanguage(),
     sidebarWidth: Number(readStoredText("sidebarWidth", "268", value => Number.isFinite(Number(value)) && Number(value) >= 200 && Number(value) <= 520)),
@@ -68,10 +68,8 @@ export const createShellSlice: ShellSlice = (set, get) => ({
     setTheme(t) {
         try { writeStoredText("theme", t); }
         catch (error) { get().showToast({ kind: "error", text: String(error) }); return; }
-        // 换主题时整屏淡过去,而不是每个控件各闪一下;图表要读新的 CSS 变量,所以 set 放在同一步里。
-        const apply = () => { applyTheme(t); set({ theme: t }); };
-        if (document.startViewTransition) document.startViewTransition(apply);
-        else apply();
+        applyTheme(t);
+        set({ theme: t });
     },
     setSyntaxTheme(t) {
         try { writeStoredText("syntaxTheme", t); }
@@ -108,6 +106,7 @@ export const createShellSlice: ShellSlice = (set, get) => ({
     setSidebarWidth(w) {
         if (!Number.isFinite(w)) return;
         const width = Math.max(200, Math.min(520, w));
+        if (width === get().sidebarWidth) return;
         storeWhenSettled("sidebarWidth", String(width), (error) => get().showToast({ kind: "error", text: String(error) }));
         set({ sidebarWidth: width });
     },

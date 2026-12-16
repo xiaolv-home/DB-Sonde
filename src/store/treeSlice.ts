@@ -1,7 +1,8 @@
+import { reconcileTableTabs } from "./tableMetadata";
 import { api } from "../lib/api";
-import type { AppSlice, TreeNode } from "./appTypes";
+import type { AppSlice, AppState, TreeNode } from "./appTypes";
 import { connKey, dbKey, schemaKey } from "./stateKeys";
-import { buildNamespaceChildren, columnNodes } from "./treeModel";
+import { buildNamespaceChildren, columnNodes, folderLabel } from "./treeModel";
 import { loadHidden, loadNodeOrder, orderChildKeys, persistConnOrder, persistHidden, persistNodeOrder } from "./treePreferences";
 type TreeSlice = AppSlice<
   | "nodes"
@@ -21,7 +22,139 @@ type TreeSlice = AppSlice<
   | "refreshNode"
 >;
 
-export const createTreeSlice: TreeSlice = (set, get) => ({
+async function fetchNodeChildren(node: TreeNode, getState: () => AppState): Promise<{
+    nodes: Record<string, TreeNode>;
+    childKeys: string[];
+}> {
+    const { key, connId } = node;
+    const state = getState();
+    const meta = state.meta[connId];
+    let newNodes: Record<string, TreeNode> = {};
+    let childKeys: string[] = [];
+    if (node.kind === "connection") {
+        if (meta?.kind === "sqlite") {
+            const k = dbKey(connId, "main");
+            newNodes[k] = {
+                key: k,
+                kind: "database",
+                label: "main",
+                connId,
+                database: "main",
+                schema: "main",
+                childKeys: [],
+                hasChildren: true,
+                loaded: false,
+                loading: false,
+                expanded: true,
+            };
+            childKeys = [k];
+        }
+        else if (meta?.hasMultipleDatabases) {
+            const dbs = await api.listDatabases(connId);
+            for (const db of dbs) {
+                const k = dbKey(connId, db);
+                newNodes[k] = {
+                    key: k,
+                    kind: "database",
+                    label: db,
+                    connId,
+                    database: db,
+                    childKeys: [],
+                    hasChildren: true,
+                    loaded: false,
+                    loading: false,
+                    expanded: false,
+                };
+                childKeys.push(k);
+            }
+        }
+        else {
+            // Postgres: browse the connected database.
+            const db = meta?.currentDatabase || "";
+            const k = dbKey(connId, db);
+            newNodes[k] = {
+                key: k,
+                kind: "database",
+                label: db,
+                connId,
+                database: db,
+                childKeys: [],
+                hasChildren: true,
+                loaded: false,
+                loading: false,
+                expanded: true,
+            };
+            childKeys.push(k);
+        }
+    }
+    else if (node.kind === "database") {
+        const db = node.database!;
+        if (meta?.hasSchemas) {
+            const schemas = await api.listSchemas(connId, db);
+            for (const s of schemas) {
+                const k = schemaKey(connId, db, s);
+                newNodes[k] = {
+                    key: k,
+                    kind: "schema",
+                    label: s,
+                    connId,
+                    database: db,
+                    schema: s,
+                    childKeys: [],
+                    hasChildren: true,
+                    loaded: false,
+                    loading: false,
+                    expanded: s === "public",
+                };
+                childKeys.push(k);
+            }
+        }
+        else {
+            const namespaceSchema = meta?.kind === "sqlite" ? "main" : "";
+            const [tables, routines] = await Promise.all([
+                api.listTables(connId, db, namespaceSchema),
+                api.listRoutines(connId, db, namespaceSchema),
+            ]);
+            const latest = getState();
+            const built = buildNamespaceChildren(key, connId, db, namespaceSchema, tables, routines, latest.language, latest.nodeOrder);
+            newNodes = built.nodes;
+            childKeys = built.childKeys;
+        }
+    }
+    else if (node.kind === "schema") {
+        const [tables, routines] = await Promise.all([
+            api.listTables(connId, node.database!, node.schema!),
+            api.listRoutines(connId, node.database!, node.schema!),
+        ]);
+        const latest = getState();
+        const built = buildNamespaceChildren(key, connId, node.database!, node.schema!, tables, routines, latest.language, latest.nodeOrder);
+        newNodes = built.nodes;
+        childKeys = built.childKeys;
+    }
+    else if (node.kind === "table" || node.kind === "view") {
+        const cols = await api.listColumns(connId, node.database ?? "", node.schema ?? "", node.table!);
+        const built = columnNodes(key, connId, node.database ?? "", node.schema ?? "", node.table!, cols, getState().language);
+        newNodes = built.nodes;
+        childKeys = built.childKeys;
+    }
+    return { nodes: newNodes, childKeys };
+}
+
+function retainSubtreeKeys(rootKey: string, nodes: Record<string, TreeNode>, keep: Set<string>): void {
+    if (keep.has(rootKey))
+        return;
+    keep.add(rootKey);
+    const cur = nodes[rootKey];
+    if (!cur)
+        return;
+    for (const childKey of cur.childKeys) {
+        retainSubtreeKeys(childKey, nodes, keep);
+    }
+}
+
+export const createTreeSlice: TreeSlice = (set, get) => {
+  const requests = new Map<string, object>();
+  return {
     nodes: {},
     rootKeys: [],
     hiddenKeys: loadHidden(),
@@ -106,139 +239,36 @@ export const createTreeSlice: TreeSlice = (set, get) => ({
         const node = get().nodes[key];
         if (!node || node.loaded || node.loading)
             return;
+        const owner = {};
+        const meta = get().meta[node.connId];
+        requests.set(key, owner);
+        const isCurrent = () => requests.get(key) === owner && get().meta[node.connId] === meta;
         set((s) => ({ nodes: { ...s.nodes, [key]: { ...node, loading: true } } }));
         try {
-            const connId = node.connId;
-            const meta = get().meta[connId];
-            let newNodes: Record<string, TreeNode> = {};
-            let childKeys: string[] = [];
-            if (node.kind === "connection") {
-                if (meta?.kind === "sqlite") {
-                    const k = dbKey(connId, "main");
-                    newNodes[k] = {
-                        key: k,
-                        kind: "database",
-                        label: "main",
-                        connId,
-                        database: "main",
-                        schema: "main",
-                        childKeys: [],
-                        hasChildren: true,
-                        loaded: false,
-                        loading: false,
-                        expanded: true,
-                    };
-                    childKeys = [k];
-                }
-                else if (meta?.hasMultipleDatabases) {
-                    const dbs = await api.listDatabases(connId);
-                    for (const db of dbs) {
-                        const k = dbKey(connId, db);
-                        newNodes[k] = {
-                            key: k,
-                            kind: "database",
-                            label: db,
-                            connId,
-                            database: db,
-                            childKeys: [],
-                            hasChildren: true,
-                            loaded: false,
-                            loading: false,
-                            expanded: false,
-                        };
-                        childKeys.push(k);
-                    }
-                }
-                else {
-                    // Postgres: browse the connected database.
-                    const db = meta?.currentDatabase || "";
-                    const k = dbKey(connId, db);
-                    newNodes[k] = {
-                        key: k,
-                        kind: "database",
-                        label: db,
-                        connId,
-                        database: db,
-                        childKeys: [],
-                        hasChildren: true,
-                        loaded: false,
-                        loading: false,
-                        expanded: true,
-                    };
-                    childKeys.push(k);
-                }
-            }
-            else if (node.kind === "database") {
-                const db = node.database!;
-                if (meta?.hasSchemas) {
-                    const schemas = await api.listSchemas(connId, db);
-                    for (const s of schemas) {
-                        const k = schemaKey(connId, db, s);
-                        newNodes[k] = {
-                            key: k,
-                            kind: "schema",
-                            label: s,
-                            connId,
-                            database: db,
-                            schema: s,
-                            childKeys: [],
-                            hasChildren: true,
-                            loaded: false,
-                            loading: false,
-                            expanded: s === "public",
-                        };
-                        childKeys.push(k);
-                    }
-                }
-                else {
-                    const namespaceSchema = meta?.kind === "sqlite" ? "main" : "";
-                    const [tables, routines] = await Promise.all([
-                        api.listTables(connId, db, namespaceSchema),
-                        api.listRoutines(connId, db, namespaceSchema),
-                    ]);
-                    const built = buildNamespaceChildren(key, connId, db, namespaceSchema, tables, routines, get().language);
-                    newNodes = built.nodes;
-                    childKeys = built.childKeys;
-                }
-            }
-            else if (node.kind === "schema") {
-                const [tables, routines] = await Promise.all([
-                    api.listTables(connId, node.database!, node.schema!),
-                    api.listRoutines(connId, node.database!, node.schema!),
-                ]);
-                const built = buildNamespaceChildren(key, connId, node.database!, node.schema!, tables, routines, get().language);
-                newNodes = built.nodes;
-                childKeys = built.childKeys;
-            }
-            else if (node.kind === "table" || node.kind === "view") {
-                const cols = await api.listColumns(connId, node.database ?? "", node.schema ?? "", node.table!);
-                const built = columnNodes(key, connId, node.database ?? "", node.schema ?? "", node.table!, cols, get().language);
-                newNodes = built.nodes;
-                childKeys = built.childKeys;
-            }
+            const { nodes: newNodes, childKeys } = await fetchNodeChildren(node, get);
+            if (!isCurrent()) return;
             set((s) => {
+                if (!s.nodes[key])
+                    return {};
                 const nodes = { ...s.nodes, ...newNodes };
                 const orderedKeys = orderChildKeys(key, childKeys, s.nodeOrder);
                 nodes[key] = { ...nodes[key], childKeys: orderedKeys, loaded: true, loading: false };
-                // Auto-expand freshly created folders that opted in.
-                for (const [k, n] of Object.entries(newNodes)) {
-                    if (n.expanded && !n.loaded) {
-                        // leave lazy ones collapsed-loaded; only pre-expanded folders are loaded already
-                    }
-                    nodes[k] = n;
-                }
                 return { nodes };
             });
             // Kick off loads for children that were created pre-expanded (schemas/dbs).
             for (const [k, n] of Object.entries(newNodes)) {
                 if (n.expanded && !n.loaded) {
-                    get().loadChildren(k);
+                    void get().loadChildren(k);
                 }
             }
         }
         catch (e) {
+            if (!isCurrent()) return;
             get().showToast({ kind: "error", text: String(e) });
-            set((s) => ({ nodes: { ...s.nodes, [key]: { ...s.nodes[key], loading: false } } }));
+            set((s) => (s.nodes[key] ? { nodes: { ...s.nodes, [key]: { ...s.nodes[key], loading: false } } } : {}));
+        }
+        finally {
+            if (requests.get(key) === owner) requests.delete(key);
         }
     },
     async afterObjectDrop(node) {
@@ -253,36 +283,157 @@ export const createTreeSlice: TreeSlice = (set, get) => ({
             if ((tab.kind === "table" || tab.kind === "database" || tab.kind === "routine") && sameObject)
                 get().closeTab(tab.id, true);
         }
-        const catalogs = { ...get().catalogs };
-        for (const key of Object.keys(catalogs))
-            if (key.startsWith(`${node.connId}\u0000`))
-                delete catalogs[key];
-        const meta = { ...get().meta };
-        if (droppedDatabase && meta[node.connId]?.currentDatabase === node.database && ["mysql", "mariadb", "clickhouse"].includes(meta[node.connId].kind))
-            meta[node.connId] = { ...meta[node.connId], currentDatabase: meta[node.connId].kind === "clickhouse" ? "system" : "" };
-        set({ catalogs, meta });
-        const parent = Object.values(get().nodes).find(n => n.childKeys.includes(node.key));
-        const refreshKey = droppedDatabase ? connKey(node.connId) : parent?.key;
+        let parentKey: string | undefined;
+        set((s) => {
+            const catalogs = { ...s.catalogs };
+            for (const key of Object.keys(catalogs))
+                if (key.startsWith(`${node.connId}\u0000`))
+                    delete catalogs[key];
+            const meta = { ...s.meta };
+            if (droppedDatabase && meta[node.connId]?.currentDatabase === node.database && ["mysql", "mariadb", "clickhouse"].includes(meta[node.connId].kind))
+                meta[node.connId] = { ...meta[node.connId], currentDatabase: meta[node.connId].kind === "clickhouse" ? "system" : "" };
+
+            // Remove the dropped node in-place immediately so open sibling folders stay pinned
+            // without flashing to an empty loading state or resetting expansion defaults.
+            const parent = Object.values(s.nodes).find((n) => n.childKeys.includes(node.key));
+            parentKey = parent?.key;
+            const nodes: Record<string, TreeNode> = {};
+            const droppedPrefix = `${node.key}/`;
+            for (const [k, existing] of Object.entries(s.nodes)) {
+                if (k === node.key || k.startsWith(droppedPrefix))
+                    continue;
+                nodes[k] = existing;
+            }
+            let selectedKey = s.selectedKey;
+            if (parent && nodes[parent.key]) {
+                const removedIdx = parent.childKeys.indexOf(node.key);
+                const nextChildKeys = parent.childKeys.filter((k) => k !== node.key);
+                if (selectedKey === node.key || selectedKey?.startsWith(droppedPrefix)) {
+                    selectedKey = nextChildKeys[Math.min(Math.max(0, removedIdx), nextChildKeys.length - 1)] ?? parent.key;
+                }
+                if (parent.kind === "folder" && parent.folderType) {
+                    const hasChildren = nextChildKeys.length > 0;
+                    nodes[parent.key] = {
+                        ...parent,
+                        label: folderLabel(s.language, parent.folderType, nextChildKeys.length),
+                        childKeys: nextChildKeys,
+                        hasChildren,
+                        expanded: hasChildren ? parent.expanded : false,
+                    };
+                }
+                else {
+                    nodes[parent.key] = { ...parent, childKeys: nextChildKeys };
+                }
+            }
+            else if (selectedKey === node.key || selectedKey?.startsWith(droppedPrefix)) {
+                selectedKey = undefined;
+            }
+            return { catalogs, meta, nodes, selectedKey };
+        });
+        const refreshKey = droppedDatabase ? connKey(node.connId) : parentKey;
         if (refreshKey)
-            await get().refreshNode(refreshKey);
+            await get().refreshNode(refreshKey, { silent: true });
     },
-    async refreshNode(key) {
+    async refreshNode(key, options) {
         const node = get().nodes[key];
         if (!node)
             return;
         if (node.kind === "folder") {
             const parentKey = key.slice(0, key.lastIndexOf("/f:"));
-            await get().refreshNode(parentKey);
+            await get().refreshNode(parentKey, options);
             return;
         }
-        const nodes = { ...get().nodes };
-        for (const k of Object.keys(nodes)) {
-            if (k.startsWith(key + "/"))
-                delete nodes[k];
+        const meta = get().meta[node.connId];
+        if (!meta) return;
+        const owner = {};
+        requests.set(key, owner);
+        const isCurrent = () => requests.get(key) === owner && get().meta[node.connId] === meta;
+        const silent = !!options?.silent;
+        if (!silent) {
+            set((s) => (s.nodes[key]
+                ? { nodes: { ...s.nodes, [key]: { ...s.nodes[key], loading: true, expanded: true } } }
+                : {}));
         }
-        nodes[key] = { ...node, childKeys: [], loaded: false, expanded: true };
-        set({ nodes });
-        await get().loadChildren(key);
-        void get().loadCatalog(node.connId, node.database, true);
+        try {
+            const currentTarget = get().nodes[key] ?? node;
+            const { nodes: fetchedNodes, childKeys } = await fetchNodeChildren(currentTarget, get);
+            if (!isCurrent()) return;
+            const freshAutoLoadKeys: string[] = [];
+            const expandedReloadKeys: string[] = [];
+            set((s) => {
+                const prevTarget = s.nodes[key];
+                if (!prevTarget)
+                    return {};
+                const reconciled: Record<string, TreeNode> = {};
+                const keepKeys = new Set<string>([key]);
+                for (const [k, fresh] of Object.entries(fetchedNodes)) {
+                    const prev = s.nodes[k];
+                    if (prev) {
+                        const expanded = fresh.hasChildren ? prev.expanded : false;
+                        if (!fresh.loaded && prev.loaded) {
+                            reconciled[k] = {
+                                ...fresh,
+                                childKeys: prev.childKeys,
+                                loaded: true,
+                                expanded,
+                            };
+                            retainSubtreeKeys(k, s.nodes, keepKeys);
+                            if ((expanded && !silent) || options?.deep)
+                                expandedReloadKeys.push(k);
+                        }
+                        else {
+                            reconciled[k] = { ...fresh, expanded };
+                            keepKeys.add(k);
+                        }
+                    }
+                    else {
+                        reconciled[k] = fresh;
+                        keepKeys.add(k);
+                        if (fresh.expanded && !fresh.loaded)
+                            freshAutoLoadKeys.push(k);
+                    }
+                }
+                const subtreePrefix = `${key}/`;
+                const nextNodes: Record<string, TreeNode> = {};
+                for (const [k, existing] of Object.entries(s.nodes)) {
+                    if (k.startsWith(subtreePrefix) && !keepKeys.has(k))
+                        continue;
+                    nextNodes[k] = existing;
+                }
+                for (const [k, merged] of Object.entries(reconciled)) {
+                    nextNodes[k] = merged;
+                }
+                const orderedKeys = orderChildKeys(key, childKeys, s.nodeOrder);
+                nextNodes[key] = {
+                    ...prevTarget,
+                    childKeys: orderedKeys,
+                    loaded: true,
+                    loading: false,
+                    expanded: silent ? prevTarget.expanded : true,
+                };
+                const selectedKey = s.selectedKey && s.selectedKey.startsWith(subtreePrefix) && !nextNodes[s.selectedKey]
+                    ? undefined
+                    : s.selectedKey;
+                return { nodes: nextNodes, selectedKey, tabs: reconcileTableTabs(s.tabs, reconciled) };
+            });
+            for (const k of freshAutoLoadKeys) {
+                void get().loadChildren(k);
+            }
+            if (node.kind === "database" || node.kind === "schema") {
+                void get().loadCatalog(node.connId, node.database, true);
+            }
+            await Promise.all(expandedReloadKeys.map(k =>
+                get().refreshNode(k, { silent: true, deep: options?.deep })
+            ));
+        }
+        catch (e) {
+            if (!isCurrent()) return;
+            get().showToast({ kind: "error", text: String(e) });
+            set((s) => (s.nodes[key] ? { nodes: { ...s.nodes, [key]: { ...s.nodes[key], loading: false } } } : {}));
+        }
+        finally {
+            if (requests.get(key) === owner) requests.delete(key);
+        }
     }
-});
+  };
+};

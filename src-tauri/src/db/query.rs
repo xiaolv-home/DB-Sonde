@@ -304,71 +304,63 @@ pub async fn run_query(
     if strip_leading_noise(sql).split_whitespace().next().is_some_and(|word|word.eq_ignore_ascii_case("CALL")) {
         return routines::call_sql(pool, sql, cap).await;
     }
-    if !returns_rows(sql) {
-        let affected = match pool {
-            // MySQL 一族手写的 SQL 走文本协议(和 mysql 命令行一样),不预编译 —— 见 MySql 上的说明
-            DbPool::MySql(p) => sqlx::Executor::execute(&p.pool, sql).await?.rows_affected(),
-            DbPool::Postgres(p) => sqlx::query(sql).execute(p).await?.rows_affected(),
-            DbPool::Sqlite(p) => sqlx::query(sql).execute(p).await?.rows_affected(),
-            DbPool::Oracle(_) => unreachable!("oracle handled above"),
-            DbPool::ClickHouse(_) => unreachable!("clickhouse handled above"),
-        };
-        return Ok(QueryResult {
-            additional_results: None,
-            rows_affected: Some(affected),
-            message: Some(format!("{affected} row(s) affected")),
-            elapsed_ms: started.elapsed().as_millis(),
-            ..Default::default()
-        });
+    let mut result = match pool {
+        // MySQL-family editor SQL uses COM_QUERY, including Doris admin statements.
+        DbPool::MySql(p) => collect_statement(p.pool.fetch_many(sql), value::mysql_value, |done| done.rows_affected(), cap).await?,
+        DbPool::Postgres(p) => collect_statement(p.fetch_many(sqlx::query(sql)), value::pg_value, |done| done.rows_affected(), cap).await?,
+        DbPool::Sqlite(p) => collect_statement(p.fetch_many(sqlx::query(sql)), value::sqlite_value, |done| done.rows_affected(), cap).await?,
+        DbPool::Oracle(_) | DbPool::ClickHouse(_) => unreachable!("handled above"),
+    };
+
+    if result.columns.is_empty() && result.rows_affected == Some(0) && returns_rows(sql) {
+        // SQLx only exposes MySQL text-protocol columns alongside a row. Some
+        // administrative statements cannot be prepared to recover empty headers.
+        result.columns = describe_columns(pool, sql).await.unwrap_or_default();
     }
+    finish_statement(&mut result, sql, started);
+    Ok(result)
+}
 
-    let mut columns: Vec<ColumnMeta> = Vec::new();
-    let mut rows: Vec<Vec<Value>> = Vec::new();
-    let mut truncated = false;
-
-    macro_rules! collect {
-        ($stream:expr, $cell:path) => {{
-            let mut stream = $stream;
-            while let Some(row) = stream.try_next().await? {
-                if columns.is_empty() {
-                    columns = value::columns_from_row(&row);
+/// Use rows emitted by the driver even when the SQL verb is new or engine-specific.
+/// Stop reading at the cap and leave connection cleanup to the driver. CALL uses
+/// a separate collector to preserve multiple result sets.
+pub(super) async fn collect_statement<R, D>(
+    mut stream: impl futures_util::Stream<Item = Result<sqlx::Either<D, R>, sqlx::Error>> + Unpin,
+    cell: impl Fn(&R, usize) -> Value,
+    affected: impl Fn(D) -> u64,
+    cap: usize,
+) -> AppResult<QueryResult>
+where
+    R: Row,
+{
+    let mut result = QueryResult::default();
+    let mut count = 0u64;
+    while let Some(item) = stream.try_next().await? {
+        match item {
+            sqlx::Either::Left(done) => count = count.saturating_add(affected(done)),
+            sqlx::Either::Right(row) => {
+                if result.columns.is_empty() {
+                    result.columns = value::columns_from_row(&row);
                 }
-                if rows.len() >= cap {
-                    truncated = true;
+                if result.rows.len() >= cap {
+                    result.truncated = true;
                     break;
                 }
-                let n = row.columns().len();
-                let mut cells = Vec::with_capacity(n);
-                for i in 0..n {
-                    cells.push($cell(&row, i));
-                }
-                rows.push(cells);
+                result.rows.push((0..result.columns.len()).map(|i| cell(&row, i)).collect());
             }
-        }};
+        }
     }
+    result.rows_affected = Some(count);
+    Ok(result)
+}
 
-    match pool {
-        // 传 &str = 文本协议(COM_QUERY),不预编译
-        DbPool::MySql(p) => collect!(sqlx::Executor::fetch(&p.pool, sql), value::mysql_value),
-        DbPool::Postgres(p) => collect!(sqlx::query(sql).fetch(p), value::pg_value),
-        DbPool::Sqlite(p) => collect!(sqlx::query(sql).fetch(p), value::sqlite_value),
-        DbPool::Oracle(_) => unreachable!("oracle handled above"),
-        DbPool::ClickHouse(_) => unreachable!("clickhouse handled above"),
+pub(super) fn finish_statement(result: &mut QueryResult, sql: &str, started: Instant) {
+    result.elapsed_ms = started.elapsed().as_millis();
+    if !result.columns.is_empty() || (result.rows_affected == Some(0) && returns_rows(sql)) {
+        result.rows_affected = None;
+    } else if let Some(count) = result.rows_affected {
+        result.message = Some(format!("{count} row(s) affected"));
     }
-
-    if columns.is_empty() {
-        columns = describe_columns(pool, sql).await.unwrap_or_default();
-    }
-
-    Ok(QueryResult {
-            additional_results: None,
-        columns,
-        rows,
-        rows_affected: None,
-        truncated,
-        elapsed_ms: started.elapsed().as_millis(),
-        message: None,
-    })
 }
 
 /// Column metadata for a statement that returned no rows.
@@ -383,6 +375,11 @@ async fn describe_columns(pool: &DbPool, sql: &str) -> AppResult<Vec<ColumnMeta>
             .collect()
     }
     match pool {
+        DbPool::MySql(p) if !p.caps.prepared_writes
+            && strip_leading_noise(sql).get(..4).is_some_and(|prefix| prefix.eq_ignore_ascii_case("SHOW")) =>
+        {
+            Ok(vec![])
+        }
         DbPool::MySql(p) => Ok(map(&p.describe(sql).await?)),
         DbPool::Postgres(p) => Ok(map(&p.describe(sql).await?)),
         DbPool::Sqlite(p) => Ok(map(&p.describe(sql).await?)),
@@ -397,6 +394,32 @@ mod read_only_tests {
     use crate::models::DbKind;
     use crate::readonly::{prepare_dashboard_query, ReadOnlyFilter};
     use sqlx::sqlite::SqlitePoolOptions;
+
+    #[tokio::test]
+    async fn editor_uses_driver_rows_and_reports_empty_queries() {
+        let pool = DbPool::Sqlite(SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap());
+
+        let sql = "; SELECT 42 AS answer";
+        assert!(!returns_rows(sql));
+        let data = run_query(&pool, sql, Some(1)).await.unwrap();
+        assert_eq!(data.columns[0].name, "answer");
+        assert_eq!(data.rows, vec![vec![Value::from(42)]]);
+        assert_eq!(data.rows_affected, None);
+
+        let empty = run_query(&pool, "SELECT 42 AS answer WHERE 1 = 0", None).await.unwrap();
+        assert_eq!(empty.columns[0].name, "answer");
+        assert!(empty.rows.is_empty());
+        assert_eq!(empty.rows_affected, None);
+
+        let mut empty_doris = QueryResult { rows_affected: Some(0), ..Default::default() };
+        finish_statement(&mut empty_doris, "/* sonde:q1 */ SHOW PARTITIONS FROM test.t", Instant::now());
+        assert_eq!(empty_doris.rows_affected, None);
+        assert_eq!(empty_doris.message, None);
+    }
 
     #[tokio::test]
     async fn dashboard_filters_bind_literal_values_inside_read_only_transaction() {

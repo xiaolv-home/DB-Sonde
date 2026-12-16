@@ -7,19 +7,21 @@ export interface SecureStoragePort {
   save(key: string, value: string): Promise<void>;
 }
 
-/** Drop a cloud API key before it can enter renderer state. Rust already does
+/** Drop model API keys before it can enter renderer state. Rust already does
  *  this; repeating it here keeps a leaked field out of the settings cache. */
 export function presentServiceConfig(key: string, raw: string): string {
   if (key !== "ai.config") return raw;
   try {
     const value: unknown = JSON.parse(raw);
     if (!value || typeof value !== "object" || Array.isArray(value)) return raw;
-    const cloud = (value as { cloud?: unknown }).cloud;
-    if (!cloud || typeof cloud !== "object" || Array.isArray(cloud)) return raw;
-    const endpoint = cloud as { apiKey?: unknown; hasKey?: unknown };
-    const apiKey = typeof endpoint.apiKey === "string" ? endpoint.apiKey.trim() : "";
-    endpoint.hasKey = endpoint.hasKey === true || apiKey.length > 0;
-    endpoint.apiKey = "";
+    for (const name of ["cloud", "local"] as const) {
+      const item = (value as Partial<Record<typeof name, unknown>>)[name];
+      if (!item || typeof item !== "object" || Array.isArray(item)) continue;
+      const endpoint = item as { apiKey?: unknown; hasKey?: unknown };
+      const apiKey = typeof endpoint.apiKey === "string" ? endpoint.apiKey.trim() : "";
+      endpoint.hasKey = endpoint.hasKey === true || apiKey.length > 0;
+      endpoint.apiKey = "";
+    }
     return JSON.stringify(value);
   } catch {
     return raw;

@@ -11,9 +11,9 @@ DB Sonde 使用 Tauri 2、Rust、React 和 TypeScript。数据库工作区是核
 | `src/store` | 连接、对象树、查询、工作区和界面状态 |
 | `src/features` | 数据集、指标、看板、链路画布、监控中心、AI 分析 |
 | `src/lib` | 平台接口、SQL 方言、存储和共享模型 |
-| `src-tauri/src/commands.rs` | 桌面命令与会话管理 |
+| `src-tauri/src/commands/` | 桌面命令与会话管理 |
 | `src-tauri/src/db` | 数据库驱动、元数据、事务和数据编辑 |
-| `src-tauri/src/credentials.rs` | 本地凭据加密 |
+| `src-tauri/src/credentials.rs`、`local_store.rs`、`platform_key.rs`、`history_store.rs` | 凭据、本地密钥、Windows DPAPI 与加密查询历史 |
 | `src-tauri/src/persistence.rs` | 文件原子写入 |
 | `scripts/test-*.mjs` | 前端与跨模块回归检查 |
 
@@ -21,7 +21,7 @@ DB Sonde 使用 Tauri 2、Rust、React 和 TypeScript。数据库工作区是核
 
 - 核心 store 不导入可选功能或界面组件。
 - 功能模块管理各自的界面、状态和业务流程；纯模型通过参数接收依赖。
-- 前端通过 `src/lib/api.ts` 调用桌面命令，Rust 执行数据库、文件与凭据操作。
+- 前端通过 `src/lib/api.ts` 调用桌面命令。工作区、脚本和分析接口分别在 `src/lib/platform/` 下维护，由统一入口装配。Rust 执行数据库、文件与凭据操作。
 - 外部数据进入领域模型时必须校验，类型断言不能替代运行时验证。
 - 未配置模型、指标或监控源时，数据库工作区仍应可用。
 
@@ -83,3 +83,15 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib
 新加的 `test:*` 脚本自动纳入。`npm run check -- canvas sql` 只跑名字带这些词的，`-- --serial` 逐个跑。
 新写的测试要打包前端模块时用 `scripts/lib/load-src.mjs`，别再各自复制一遍 esbuild 的样板。
 修改驱动或外部系统适配器时，还应在相应测试环境验证实际协议行为。
+
+### 结果表格与数据写入
+
+- 表数据页负责请求、分页和用户确认。查询预览与表数据页共用 tableWrite 中的写入计划。行定位和 SQL 方言处理留在纯函数中。可回滚的批量写入在后端核对行数，手动事务内使用保存点。
+- 结果表格通过 useGridDrafts 维护修改和撤销记录。RowPages 按页共享已加载的数据。大选区计算和复制按块进行，切换选区时取消过期的统计任务。
+- 表头元数据通过 tableMetadata 按连接、库、模式、表和类型合并。刷新失败保留旧值。明确的空注释会清掉原注释。
+- 页面通过状态动作变更工作区。核心计算模块不能依赖状态容器或平台接口。检查位于 scripts/test-architecture.mjs。
+
+### 本机与发布检查
+
+- macOS 运行 npm run check:full 可执行前端检查、PGlite、三组隔离 WebKit 测试和 Rust 单元测试。桌面集成测试需要 Swift 工具链和可用的图形会话。
+- 本机安装保留工作区现有改动。对外发布前运行 npm run check:release-files 核对工作区与提交的差异，包括未跟踪的源码。此命令只读，不自动提交或推送。

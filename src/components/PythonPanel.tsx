@@ -1,3 +1,5 @@
+import { saveScript } from "../lib/scriptWrites";
+import { useI18n } from "../hooks/useI18n";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
@@ -20,7 +22,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from "lucide-react";
-import { editorTheme, highlight } from "./SqlEditor";
+import { editorTheme, highlight } from "./codeEditorTheme";
 import { api, type PyStatus } from "../lib/api";
 import { useBatchedLines } from "../hooks/useBatchedLines";
 import { inTauri } from "../lib/mockBackend";
@@ -96,10 +98,14 @@ function PlotLine({ path }: { path: string }) {
 
 export default function PythonPanel({ tab }: { tab: PythonTab }) {
   const [content, setContent] = useState("");
+  const { t } = useI18n();
   const [loaded, setLoaded] = useState(false);
+  const [readError, setReadError] = useState("");
+  const [retry, setRetry] = useState(0);
   const [dirty, setDirty] = useState(false);
   useUnsavedChanges(tab.id, dirty);
-  const [running, setRunning] = useState(false);
+  const running = !!tab.running;
+  const setRunning = useCallback((active: boolean) => useApp.getState().setTabTask(tab.id, active), [tab.id]);
   const [status, setStatus] = useState<PyStatus | null>(null);
   const [installing, setInstalling] = useState(false);
   /* 输出攒一批再刷 —— 逐行 setState 会把整个数组复制一遍再重绘一次,
@@ -153,16 +159,18 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
   }, []);
 
   useEffect(() => {
+    // Renaming updates the path of the same tab. Its editor buffer stays authoritative.
+    if (loaded) return;
     let alive = true;
-    setLoaded(false);
+    setReadError("");
     api
       .pyReadFile(tab.path)
       .then((c) => alive && (setContent(c), setDirty(false), setLoaded(true)))
-      .catch(() => alive && setLoaded(true));
+      .catch(reason => { if (alive) setReadError(String(reason)); });
     return () => {
       alive = false;
     };
-  }, [tab.path]);
+  }, [tab.path, loaded, retry]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -210,24 +218,35 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
     }
   }, [pushOut, flushOut]);
 
+  const writeBuffer = useCallback(async () => {
+    if (!loaded) throw new Error(t("python.unreadable"));
+    const snapshot = contentRef.current;
+    await saveScript(tab.path, async () => {
+      const current = useApp.getState().tabs.find(item => item.id === tab.id);
+      if (current?.kind !== "python" || current.path !== tab.path) throw new Error(t("python.fileBusy"));
+      await api.pyWriteFile(tab.path, snapshot);
+    }, t("python.fileBusy"));
+    if (contentRef.current === snapshot) setDirty(false);
+  }, [loaded, t, tab.id, tab.path]);
+
   const save = useCallback(async () => {
     /* ⌘S 那条路是 `void save()` —— 写盘失败的话 promise 被 void 吞掉,
        用户只看到小圆点没消失,不知道是没存上还是自己看错了。 */
     try {
-      await api.pyWriteFile(tab.path, contentRef.current);
-      setDirty(false);
+      await writeBuffer();
     } catch (e) {
       pushOut({ kind: "err", text: `保存失败:${String(e)}` });
       flushOut();
     }
-  }, [tab.path, pushOut, flushOut]);
+  }, [writeBuffer, pushOut, flushOut]);
 
   const run = useCallback(async () => {
-    if (running) return;
+    if (running || !loaded) return;
+    setRunning(true);
     try {
-      await api.pyWriteFile(tab.path, contentRef.current);
-      setDirty(false);
+      await writeBuffer();
     } catch (e) {
+      setRunning(false);
       resetOut([{ kind: "err", text: `保存失败:${String(e)}` }]);
       return;
     }
@@ -235,43 +254,41 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
     runIdRef.current = runId;
     startRef.current = Date.now();
     resetOut([{ kind: "sys", text: `▶ 运行 ${tab.title}.py` }]);
-    setRunning(true);
-
-    if (inTauri) {
-      const { listen } = await import("@tauri-apps/api/event");
-      unlistenRef.current?.();
-      unlistenRef.current = await listen<{ runId: string; kind: string; text?: string; lines?: string[]; code?: number }>(
-        "python://event",
-        (e) => {
-          const p = e.payload;
-          if (p.runId !== runIdRef.current) return;
-          if (p.kind === "exit") {
-            const secs = ((Date.now() - startRef.current) / 1000).toFixed(2);
-            const ok = (p.code ?? 0) === 0;
-            pushOut({ kind: "exit", text: `— ${ok ? "完成" : `退出码 ${p.code}`} · 用时 ${secs}s` });
-            flushOut();   // 收尾那条立刻显示,别等下一次攒批
-            setRunning(false);
-            unlistenRef.current?.();
-            unlistenRef.current = null;
-          } else {
-            const items = p.lines ?? (p.text !== undefined ? [p.text] : []);
-            for (const raw of items) {
-              const m = raw.match(IMG_RE);
-              if (m) pushOut({ kind: "img", text: m[1] });
-              else pushOut({ kind: p.kind as OutKind, text: raw });
-            }
-          }
-        },
-      );
-    }
     try {
+      if (inTauri) {
+        const { listen } = await import("@tauri-apps/api/event");
+        unlistenRef.current?.();
+        unlistenRef.current = await listen<{ runId: string; kind: string; text?: string; lines?: string[]; code?: number }>(
+          "python://event",
+          (e) => {
+            const p = e.payload;
+            if (p.runId !== runIdRef.current) return;
+            if (p.kind === "exit") {
+              const secs = ((Date.now() - startRef.current) / 1000).toFixed(2);
+              const ok = (p.code ?? 0) === 0;
+              pushOut({ kind: "exit", text: `— ${ok ? "完成" : `退出码 ${p.code}`} · 用时 ${secs}s` });
+              flushOut();   // 收尾那条立刻显示,别等下一次攒批
+              setRunning(false);
+              unlistenRef.current?.();
+              unlistenRef.current = null;
+            } else {
+              const items = p.lines ?? (p.text !== undefined ? [p.text] : []);
+              for (const raw of items) {
+                const m = raw.match(IMG_RE);
+                if (m) pushOut({ kind: "img", text: m[1] });
+                else pushOut({ kind: p.kind as OutKind, text: raw });
+              }
+            }
+          },
+        );
+      }
       await api.pythonRun(runId, tab.path);
     } catch (e) {
       pushOut({ kind: "err", text: String(e) });
       flushOut();
       setRunning(false);
     }
-  }, [running, tab.path, tab.title, pushOut, flushOut, resetOut]);
+  }, [running, loaded, setRunning, writeBuffer, tab.path, tab.title, pushOut, flushOut, resetOut]);
 
   const stop = useCallback(async () => {
     if (!runIdRef.current) return;
@@ -284,12 +301,11 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
       flushOut();
       setRunning(false);
     }
-  }, [pushOut, flushOut]);
+  }, [pushOut, flushOut, setRunning]);
 
   const lint = useCallback(async () => {
     try {
-      await api.pyWriteFile(tab.path, contentRef.current);
-      setDirty(false);
+      await writeBuffer();
       const issues = await api.pyLint(tab.path);
       if (issues.length === 0) {
         pushOut({ kind: "sys", text: "✓ ruff:没有发现问题" });
@@ -303,7 +319,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
       pushOut({ kind: "err", text: `检查失败:${String(e)}` });
       flushOut();
     }
-  }, [tab.path, pushOut, flushOut]);
+  }, [tab.path, writeBuffer, pushOut, flushOut]);
 
   const askAi = (kind: "explain" | "optimize" | "comment") => {
     setAiMenu(false);
@@ -317,6 +333,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
+    if (!loaded || e.nativeEvent.isComposing) return;
     if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
       e.preventDefault();
       void run();
@@ -326,7 +343,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
     }
   };
 
-  const notReady = !status?.installed;
+  const notReady = !loaded || !status?.installed;
   const pill = status?.extracting
     ? { cls: "wait", text: "首次准备环境中…" }
     : status?.installed
@@ -342,7 +359,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
           {running ? <Square size={13} /> : <Play size={13} />} {running ? "停止" : "运行"}
           {!running && <kbd className="run-kbd">⌘⏎</kbd>}
         </button>
-        <button className="btn sm" onClick={save} disabled={!dirty}>
+        <button className="btn sm" onClick={save} disabled={!loaded || !dirty}>
           <Save size={13} /> 保存{dirty ? " ●" : ""}
         </button>
         <button className="btn sm" onClick={lint} disabled={notReady} title="用 ruff 检查代码">
@@ -413,7 +430,10 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
       )}
 
       <div className="py-editor">
-        {loaded ? (
+        {readError ? <div role="alert" className="object-state error">
+          {t("python.unreadable")} {readError}
+          <button className="btn sm" onClick={() => setRetry(value => value + 1)}>{t("action.refresh")}</button>
+        </div> : loaded ? (
           <div className="cm-host" style={{ height: "100%" }}>
             <CodeMirror
               value={content}
@@ -422,6 +442,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
               style={{ height: "100%", minHeight: 0 }}
               extensions={extensions}
               onChange={(v) => {
+                contentRef.current = v;
                 setContent(v);
                 setDirty(true);
               }}

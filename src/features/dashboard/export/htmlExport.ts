@@ -1,4 +1,6 @@
+import tableLayoutSource from "../tableLayout.runtime.js?inline-min";
 import type { BakedDashboard } from "./bake";
+import tableSource from "./table.runtime.js?inline-min";
 import runtimeSource from "./standalone.runtime.js?inline-min";
 import controlsSource from "./filterControls.runtime.js?inline-min";
 /* 导出 Excel 跟看板用同一份实现(那边是 import,这边原样内联)。 */
@@ -59,8 +61,6 @@ body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, 
 .dash-x-tabpane { flex: 1; min-height: 0; min-width: 0; }
 .dash-x-tabpane .dash-x-grid { grid-auto-rows: 86px; }
 .dash-component-filters { margin: 0 0 8px; padding: 0 0 8px; background: transparent; }
-/* 列分组分界线:一组列紧挨着下一组,不画线看不出哪儿到头(跟看板上一致) */
-.dash-x-table .group-start { border-left: 2px solid var(--text-3); }
 /* 点表头排序 */
 .dash-x-table th.sortable { cursor: pointer; user-select: none; }
 .dash-x-table th.sortable:hover { color: var(--text); }
@@ -107,14 +107,17 @@ body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, 
 
 /* 表格 */
 .dash-x-tablewrap { flex: 1 1 auto; min-height: 0; overflow: auto; border: 1px solid var(--border); border-radius: 8px; }
-.dash-x-table { width: 100%; border-collapse: collapse; font-size: 12px; }
-.dash-x-table th, .dash-x-table td { padding: 6px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; text-align: left; }
-.dash-x-table th { position: sticky; top: 0; height: 30px; box-sizing: border-box; background: var(--surface-3); color: var(--text-2); font-weight: 600; z-index: 1; }
-/* 透视两级表头:上层是列维度取值(跨列居中),下层是该组下的各指标。 */
+.dash-x-table { table-layout: fixed; border-collapse: separate; border-spacing: 0; font-size: 12px; }
+.dash-x-table th, .dash-x-table td { height: var(--dt-row-h); padding: 0 var(--dt-pad); border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); white-space: nowrap; text-align: left; overflow: hidden; text-overflow: ellipsis; }
+.dash-x-table thead.freeze-header { position: sticky; top: 0; z-index: 2; }
+.dash-x-table th { height: var(--dt-head-h); background: var(--surface-3); color: var(--text-2); font-weight: 600; }
+.dash-x-table .frozen { position: sticky; z-index: 1; }
+.dash-x-table td.frozen { background: var(--surface); }
 .dash-x-table th.grouphead { text-align: center; }
-.dash-x-table th.subhead { top: 30px; }
-.dash-x-table td.num { font-variant-numeric: tabular-nums; }
-.dash-x-table tbody tr:hover { background: rgba(128,140,170,.08); }
+.dash-x-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+.dash-x-table.striped tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); }
+.dash-x-table tbody tr:hover td { background: var(--surface-2); }
+
 
 /* 副标题 / 脚注 */
 .dash-x-sub { flex: 0 0 auto; font-size: 11.5px; color: var(--text-3); line-height: 1.4; padding: 0 2px 6px; }
@@ -138,7 +141,6 @@ body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, 
   }
   /* 文本组件不需要撑那么高 */
   .dash-x-card:has(.dash-x-text) { min-height: 0; }
-  .dash-x-table th, .dash-x-table td { padding: 6px 8px; }
   .dash-kpi-grid.count-3, .dash-kpi-grid.count-4,
   .dash-kpi-grid.count-5, .dash-kpi-grid.count-6 { grid-template-columns: repeat(2, 1fr); }
   .dash-kpi strong { font-size: clamp(20px, 7vw, 30px); }
@@ -180,6 +182,8 @@ export async function buildDashboardHtml(baked: BakedDashboard): Promise<string>
 <script>${freeCrosshairSource}</script>
 <script>${moreChartsSource}</script>
 <script>window.__DASH__=${json};</script>
+<script>${tableLayoutSource}</script>
+<script>${tableSource}</script>
 <script>${runtimeSource}</script>
 </body>
 </html>`;

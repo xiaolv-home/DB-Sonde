@@ -1,11 +1,14 @@
 import { useWorkspaceReady } from "./WorkspaceOpening";
-import { useEffect, useMemo, useState } from "react";
-import { Activity, Braces, ChevronDown, ChevronUp, Eye, Loader2, RefreshCw, Search, Table2, Workflow } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useViewportRange } from "./useGridWindow";
+import { Activity, Braces, Database, ChevronDown, ChevronUp, Eye, Loader2, RefreshCw, Search, Table2, Upload, Workflow } from "lucide-react";
 import { api } from "../lib/api";
 import { useApp, type DatabaseTab, type TreeNode } from "../store/appStore";
 import type { RoutineInfo, TableInfo } from "../types";
 import { useI18n } from "../hooks/useI18n";
 import ProcessList from "./ProcessList";
+
+const DataImportDialog = lazy(() => import("./DataImportDialog"));
 import { compareText } from "../lib/collate";
 
 type Category = "table" | "view" | "procedure" | "function";
@@ -74,9 +77,12 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
     procedure: t("folder.procedures"),
     function: t("folder.functions"),
   };
-  const [tables, setTables] = useState<TableInfo[]>([]);
-  const [routines, setRoutines] = useState<RoutineInfo[]>([]);
+  // 成功拿到整批对象后一次替换。刷新期间不卸载表格,空结果也是有效快照。
+  const [snapshot, setSnapshot] = useState<{ tables: TableInfo[]; routines: RoutineInfo[] }>();
+  const tables = snapshot?.tables;
+  const routines = snapshot?.routines;
   const [category, setCategory] = useState<Category | "processes">("table");
+  const list = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "name", dir: "asc" });
   const toggleSort = (key: SortKey) =>
@@ -87,20 +93,19 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
   useWorkspaceReady(!loading);
   const [error, setError] = useState<string>();
   const [reloadKey, setReloadKey] = useState(0);
+  const [importOpen, setImportOpen] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
-    setError(undefined);
     Promise.all([
       api.listTables(tab.connId, tab.database, tab.schema),
       api.listRoutines(tab.connId, tab.database, tab.schema),
     ])
       .then(([nextTables, nextRoutines]) => {
-        if (!cancelled) {
-          setTables(nextTables);
-          setRoutines(nextRoutines);
-        }
+        if (cancelled) return;
+        setSnapshot({ tables: nextTables, routines: nextRoutines });
+        setError(undefined);
       })
       .catch((reason) => !cancelled && setError(String(reason)))
       .finally(() => !cancelled && setLoading(false));
@@ -109,28 +114,25 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
     };
   }, [tab.connId, tab.database, tab.schema, reloadKey]);
 
-  const counts: Record<Category, number> = {
-    table: tables.filter((item) => item.kind === "table").length,
-    view: tables.filter((item) => item.kind === "view").length,
-    procedure: routines.filter((item) => item.kind === "procedure").length,
-    function: routines.filter((item) => item.kind === "function").length,
-  };
-  const query = search.trim().toLocaleLowerCase();
-  const objects = useMemo(() => {
-    const source: (TableInfo | RoutineInfo)[] =
-      category === "table" || category === "view"
-        ? tables.filter((item) => item.kind === category)
-        : routines.filter((item) => item.kind === category);
-    const filtered = query
-      ? source.filter((item) =>
-          [item.name, item.kind, item.comment, isRoutine(item) ? item.language : item.engine]
-            .filter(Boolean)
-            .some((value) => String(value).toLocaleLowerCase().includes(query)),
-        )
-      : source;
+  const counts = useMemo(() => ({
+    table: tables?.filter(item => item.kind === "table").length ?? 0,
+    view: tables?.filter(item => item.kind === "view").length ?? 0,
+    procedure: routines?.filter(item => item.kind === "procedure").length ?? 0,
+    function: routines?.filter(item => item.kind === "function").length ?? 0,
+  }), [tables, routines]);
+  // 排序与筛选分开,搜索时不反复排序整个库。
+  const sorted = useMemo(() => {
+    if (!tables || !routines || category === "processes") return [];
+    const source: (TableInfo | RoutineInfo)[] = category === "table" || category === "view" ? tables : routines;
     const mul = sort.dir === "asc" ? 1 : -1;
-    return [...filtered].sort((a, b) => compareValues(sortValue(a, sort.key), sortValue(b, sort.key)) * mul);
-  }, [tables, routines, category, query, sort]);
+    return source.filter(item => item.kind === category)
+      .sort((a, b) => compareValues(sortValue(a, sort.key), sortValue(b, sort.key)) * mul);
+  }, [tables, routines, category, sort]);
+  const query = search.trim().toLocaleLowerCase();
+  const objects = useMemo(() => query ? sorted.filter(item =>
+    [item.name, item.kind, item.comment, isRoutine(item) ? item.language : item.engine]
+      .some(value => value?.toLocaleLowerCase().includes(query)),
+  ) : sorted, [sorted, query]);
 
   const openObject = (item: TableInfo | RoutineInfo) => {
     if (isRoutine(item)) {
@@ -156,10 +158,11 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
   };
 
   return (
-    <div className="object-workspace">
+    <div className="object-workspace database-browser">
       <div className="ti-header">
+        <span className="table-title-icon"><Database size={15} /></span>
         <div className="ti-title">
-          <strong>
+          <strong title={[tab.database, tab.schema].filter(Boolean).join(" / ")}>
             {tab.database}
             {tab.schema && tab.schema !== "main" ? ` / ${tab.schema}` : ""}
           </strong>
@@ -173,8 +176,11 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
           </div>
         </div>
         <div className="toolbar-spacer" />
-        <button className="btn ghost sm" onClick={() => setReloadKey((value) => value + 1)}>
-          <RefreshCw size={13} /> {t("action.refresh")}
+        <button className="btn ghost sm" onClick={() => setImportOpen(true)}>
+          <Upload size={13} /> {t("import.button")}
+        </button>
+        <button className="btn ghost sm" disabled={loading} onClick={() => setReloadKey((value) => value + 1)}>
+          <RefreshCw size={13} className={loading ? "refresh-icon" : undefined} /> {t("action.refresh")}
         </button>
       </div>
 
@@ -184,6 +190,9 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
           return (
             <button
               key={item}
+              aria-label={categoryLabels[item]}
+              title={categoryLabels[item]}
+              aria-pressed={category === item}
               className={category === item ? "on" : ""}
               onClick={() => {
                 setCategory(item);
@@ -198,6 +207,9 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
         })}
         {canProcesses && (
           <button
+            title={t("browser.processes")}
+            aria-label={t("browser.processes")}
+            aria-pressed={category === "processes"}
             className={category === "processes" ? "on" : ""}
             onClick={() => {
               setCategory("processes");
@@ -205,7 +217,7 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
             }}
           >
             <Activity size={14} style={{ color: "var(--green)" }} />
-            <span>进程管理</span>
+            <span>{t("browser.processes")}</span>
           </button>
         )}
         {category !== "processes" && (
@@ -222,18 +234,21 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
       </div>
 
       <section className="object-content">
-          {category === "processes" ? (
-            <ProcessList connId={tab.connId} kind={kind!} active={active} />
-          ) : (
-          <div className="object-grid-wrap">
-            {loading ? (
+        {category !== "processes" && error && snapshot && (
+          <div className="object-refresh-error" role="alert">{t("browser.stale")} {error}</div>
+        )}
+        {category === "processes" ? (
+          <ProcessList connId={tab.connId} kind={kind!} active={active} />
+        ) : (
+          <div ref={list} className="object-grid-wrap" key={category} aria-busy={loading}>
+            {loading && !snapshot ? (
               <div className="object-state"><Loader2 size={18} className="spin" /> {t("browser.loading")}</div>
-            ) : error ? (
+            ) : error && !snapshot ? (
               <div className="object-state error">{error}</div>
             ) : objects.length === 0 ? (
               <div className="object-state">{t("browser.empty", { category: categoryLabels[category as Category] ?? "" })}</div>
             ) : (
-              <table className="object-grid">
+              <table className="object-grid browser-objects" aria-rowcount={objects.length + 1}>
                 <thead>
                   <tr>
                     {([
@@ -258,32 +273,73 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
                     <th>{t("column.comment")}</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {objects.map((item) => {
-                    const routine = isRoutine(item);
-                    const color = categoryColor[item.kind as Category];
-                    const RowIcon = categoryIcons[item.kind as Category];
-                    return (
-                      <tr key={`${item.kind}:${item.name}`} onDoubleClick={() => openObject(item)} className="openable">
-                        <td className="object-name">
-                          <span className="obj-name-cell">
-                            <RowIcon size={13} style={{ color, flex: "0 0 auto" }} /> {item.name}
-                          </span>
-                        </td>
-                        <td><span style={{ color }}>{t(`object.${item.kind}`)}</span></td>
-                        <td>{routine ? item.language ?? "—" : item.engine ?? "—"}</td>
-                        <td className="numeric" style={!routine && item.estimatedRows != null ? { color: "var(--syn-number)" } : undefined}>{!routine && item.estimatedRows != null ? item.estimatedRows.toLocaleString() : "—"}</td>
-                        <td className="numeric" style={!routine ? { color: "var(--syn-number)" } : undefined}>{!routine ? formatBytes(item.dataSize) : "—"}</td>
-                        <td>{item.comment || "—"}</td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
+                <ObjectRows viewport={list} objects={objects} openObject={openObject} />
               </table>
             )}
           </div>
-          )}
+        )}
       </section>
+      {importOpen && (
+        <Suspense fallback={null}>
+          <DataImportDialog
+            connId={tab.connId}
+            database={tab.database}
+            schema={tab.schema}
+            onClose={() => {
+              setImportOpen(false);
+              setReloadKey((v) => v + 1);
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
+}
+
+const OBJECT_ROW_HEIGHT = 30;
+type BrowserObject = TableInfo | RoutineInfo;
+
+// 独立表体只重绘可见行。完整高度交给占位行,表头保持原生吸顶与列对齐。
+function ObjectRows({ viewport, objects, openObject }: {
+  viewport: RefObject<HTMLDivElement | null>;
+  objects: BrowserObject[];
+  openObject: (item: BrowserObject) => void;
+}) {
+  const { t } = useI18n();
+  const { rowStart, rowEnd } = useViewportRange(viewport, objects.length, OBJECT_ROW_HEIGHT);
+  const start = Math.min(rowStart, objects.length);
+  const end = Math.min(rowEnd, objects.length);
+  return <>
+    <RowSpacer count={start} />
+    <tbody>
+      {objects.slice(start, end).map((item, offset) => {
+        const routine = isRoutine(item);
+        const color = categoryColor[item.kind];
+        const RowIcon = categoryIcons[item.kind];
+        return (
+          <tr key={item.kind + ":" + item.name} aria-rowindex={start + offset + 2}
+            onDoubleClick={() => openObject(item)} className="openable" style={{ height: OBJECT_ROW_HEIGHT }}>
+            <td className="object-name" title={item.name}>
+              <span className="obj-name-cell">
+                <RowIcon size={13} style={{ color, flex: "0 0 auto" }} /> {item.name}
+              </span>
+            </td>
+            <td><span style={{ color }}>{t(`object.${item.kind}`)}</span></td>
+            <td>{routine ? item.language ?? "—" : item.engine ?? "—"}</td>
+            <td className="numeric">{!routine && item.estimatedRows != null ? item.estimatedRows.toLocaleString() : "—"}</td>
+            <td className="numeric">{!routine ? formatBytes(item.dataSize) : "—"}</td>
+            <td title={item.comment || undefined}>{item.comment || "—"}</td>
+          </tr>
+        );
+      })}
+    </tbody>
+    <RowSpacer count={objects.length - end} />
+  </>;
+}
+
+function RowSpacer({ count }: { count: number }) {
+  if (!count) return null;
+  return <tbody aria-hidden="true">
+    <tr><td colSpan={6} className="object-spacer" style={{ height: count * OBJECT_ROW_HEIGHT }} /></tr>
+  </tbody>;
 }

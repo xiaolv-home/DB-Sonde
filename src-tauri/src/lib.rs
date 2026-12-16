@@ -2,15 +2,21 @@ mod ai;
 mod app_menu;
 mod canvas_store;
 mod canvas_window;
+mod display_zoom;
 mod monitor;
 mod commands;
 mod credentials;
+#[cfg(any(windows, test))]
+mod platform_key;
+#[cfg(any(not(windows), test))]
+mod local_store;
 mod ipc_access;
 mod cloud_proxy;
 mod paths;
 mod workspace_lifecycle;
 mod dashboard_store;
 mod dataset_store;
+mod history_store;
 mod db;
 mod error;
 mod export;
@@ -38,10 +44,33 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         // 剪贴板:WKWebView 里 navigator.clipboard.readText() 会被拒,读剪贴板必须走原生插件。
         .plugin(tauri_plugin_clipboard_manager::init())
-        .on_menu_event(|app, event| app_menu::on_event(app, event.id().as_ref()))
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref();
+            #[cfg(target_os = "macos")]
+            if display_zoom::macos::handle_menu(app, id) {
+                return;
+            }
+            app_menu::on_event(app, id);
+        })
+        .manage(display_zoom::DisplayZoom::default())
+        .on_page_load(|webview, event| {
+            if event.event() == tauri::webview::PageLoadEvent::Finished {
+                display_zoom::schedule(webview.app_handle(), webview.label());
+            }
+        })
         .manage(AppState::default())
         .manage(workspace_lifecycle::ExitGuard::default())
         .on_window_event(|window, event| {
+            match event {
+                tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::ScaleFactorChanged { .. } | tauri::WindowEvent::Focused(true) => {
+                    display_zoom::schedule(window.app_handle(), window.label());
+                }
+                tauri::WindowEvent::Destroyed => {
+                    window.state::<display_zoom::DisplayZoom>().forget(window.label());
+                }
+                _ => {}
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 // 只有关主窗口才等于退出应用;画布、监控这些独立窗口点关闭就只关它自己
                 if workspace_lifecycle::closing_exits_app(window.label()) && workspace_lifecycle::should_intercept(window.app_handle()) {
@@ -55,6 +84,7 @@ pub fn run() {
         .manage(python::PyRuntime::default())
         .invoke_handler({
             let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![
+            credentials::take_legacy_storage_notice,
             credentials::load_service_config,
             credentials::save_service_config,
             cloud_proxy::cloud_model_request,
@@ -112,6 +142,8 @@ pub fn run() {
             canvas_store::save_canvases,
             canvas_store::load_canvas_history,
             canvas_store::save_canvas_history,
+            history_store::load_query_history,
+            history_store::save_query_history,
             commands::objects::plan_column_change,
             commands::objects::apply_column_change,
             commands::query::run_read_only_query,
@@ -280,6 +312,7 @@ mod main_thread_guard {
             ("cloud_proxy/mod.rs", include_str!("cloud_proxy/mod.rs")),
             ("dashboard_store.rs", include_str!("dashboard_store.rs")),
             ("dataset_store.rs", include_str!("dataset_store.rs")),
+            ("history_store.rs", include_str!("history_store.rs")),
             ("monitor.rs", include_str!("monitor.rs")),
             ("store.rs", include_str!("store.rs")),
             ("workspace_lifecycle.rs", include_str!("workspace_lifecycle.rs")),

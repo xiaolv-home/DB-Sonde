@@ -1,3 +1,4 @@
+import type { TableLayoutChange } from "../tableLayout";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertTriangle, Loader2 } from "lucide-react";
 import { useI18n } from "../../../hooks/useI18n";
@@ -14,6 +15,7 @@ import TableWidget from "../widgets/TableWidget";
 import ChartWidget from "../widgets/ChartWidget";
 
 interface Props {
+  onTableChange?: TableLayoutChange;
   staticRender?: boolean;
   widget: DashboardWidget;
   runtime?: DashboardRuntimeData;
@@ -30,7 +32,7 @@ interface Props {
  * 组件渲染分发器:只负责运行时状态(加载/报错/空)与指标解析,
  * 再按 widget.type 交给对应的 widget 组件渲染。具体渲染逻辑见 ../widgets/*。
  */
-export default function WidgetRenderer({ staticRender, widget, runtime, metrics, dimensionLabels, onDrill, drillPath, onDrillDown, onDrillTo }: Props) {
+export default function WidgetRenderer({ onTableChange, staticRender, widget, runtime, metrics, dimensionLabels, onDrill, drillPath, onDrillDown, onDrillTo }: Props) {
   const { t } = useI18n();
   const metricKeys = widget.bindings.metricIds.length ? widget.bindings.metricIds : widget.bindings.measures.map((name) => `field:${name}`);
   // 分组切换时,切换器的可选 id 是"组 id"而非指标 id —— 校验集合要用组 id(KPI 与图表通用),
@@ -124,6 +126,7 @@ export default function WidgetRenderer({ staticRender, widget, runtime, metrics,
   if (widget.type === "table") {
     return withLoading(
       <TableWidget
+        onTableChange={onTableChange}
         widget={widget}
         result={result}
         resolvedMetrics={resolvedMetrics}

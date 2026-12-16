@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 /** 指针事件比屏幕刷新勤得多(触控板能到 120Hz 以上),每次都重排一遍是白干:
  *  一帧只处理最新的那次。`flush` 在松手时用,保证停在最后的位置上。 */
@@ -30,6 +30,50 @@ export function lockDragCursor(cursor: string) {
   };
 }
 
+/** 只跟随启动拖动的指针。松开、失焦、系统取消和组件卸载共用同一条清理路径。 */
+export function usePointerDrag() {
+  const finish = useRef<(() => void) | null>(null);
+  useEffect(() => () => finish.current?.(), []);
+  return useCallback((e: React.PointerEvent<HTMLElement>, {
+    move, end, cursor,
+  }: {
+    move: (event: PointerEvent) => void;
+    end?: () => void;
+    cursor?: string;
+  }) => {
+    if (finish.current) return;
+    const unlock = cursor ? lockDragCursor(cursor) : undefined;
+    const { currentTarget, pointerId } = e;
+    const apply = perFrame(move);
+    const onMove = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) apply(event);
+    };
+    const release = (event: PointerEvent) => {
+      if (event.pointerId === pointerId) stop();
+    };
+    const stop = () => {
+      if (finish.current !== stop) return;
+      finish.current = null;
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+      window.removeEventListener("blur", stop);
+      currentTarget.removeEventListener("lostpointercapture", release);
+      if (currentTarget.isConnected && currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
+      unlock?.();
+      apply.flush();
+      end?.();
+    };
+    finish.current = stop;
+    try { currentTarget.setPointerCapture(pointerId); } catch { /* 指针可能已释放,仍由 window 监听结束事件。 */ }
+    currentTarget.addEventListener("lostpointercapture", release);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    window.addEventListener("blur", stop);
+  }, []);
+}
+
 /**
  * 分隔条拖动。
  *
@@ -46,34 +90,22 @@ export function useDrag(
   { start, move }: { start: () => number; move: (startValue: number, delta: number) => void },
 ) {
   const [active, setActive] = useState(false);
+  const drag = usePointerDrag();
 
   const onPointerDown = useCallback(
-    (e: React.PointerEvent) => {
+    (e: React.PointerEvent<HTMLElement>) => {
       if (e.button !== 0) return;
       e.preventDefault();
-      (e.target as HTMLElement).setPointerCapture(e.pointerId);
       const origin = axis === "x" ? e.clientX : e.clientY;
       const startValue = start();
+      drag(e, {
+        move: ev => move(startValue, (axis === "x" ? ev.clientX : ev.clientY) - origin),
+        end: () => setActive(false),
+        cursor: axis === "x" ? "col-resize" : "row-resize",
+      });
       setActive(true);
-      const unlock = lockDragCursor(axis === "x" ? "col-resize" : "row-resize");
-      const apply = perFrame(move);
-
-      const onMove = (ev: PointerEvent) => {
-        apply(startValue, (axis === "x" ? ev.clientX : ev.clientY) - origin);
-      };
-      const up = () => {
-        apply.flush();
-        unlock();
-        setActive(false);
-        window.removeEventListener("pointermove", onMove);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", up);
-      };
-      window.addEventListener("pointermove", onMove);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", up);
     },
-    [axis, start, move],
+    [axis, start, move, drag],
   );
 
   return { active, onPointerDown };
@@ -85,6 +117,7 @@ export function useDrag(
  * 渲染时用 CSS min() 夹在容器里,容器变小了也不会跑出去。
  */
 export function useFloatingCorner(storageKey: string, defaults: { right: number; bottom: number }) {
+  const drag = usePointerDrag();
   const [pos, setPos] = useState(() => {
     try {
       const saved = JSON.parse(localStorage.getItem(storageKey) ?? "null");
@@ -109,14 +142,13 @@ export function useFloatingCorner(storageKey: string, defaults: { right: number;
       };
       setPos(latest);
     };
-    const up = () => {
-      window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", up);
-      try { localStorage.setItem(storageKey, JSON.stringify(latest)); } catch { /* 记不住就算了 */ }
-    };
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", up);
-  }, [pos, storageKey]);
+    drag(e, {
+      move: onMove,
+      end: () => {
+        try { localStorage.setItem(storageKey, JSON.stringify(latest)); } catch { /* 记不住就算了 */ }
+      },
+    });
+  }, [pos, storageKey, drag]);
   const reset = useCallback(() => {
     setPos(defaults);
     try { localStorage.removeItem(storageKey); } catch { /* 无所谓 */ }

@@ -11,6 +11,7 @@
 
 import { isTimeField, type Dataset, type DatasetField } from "../../datasets/domain";
 import type { AggKind, TimeGrain, WidgetCondition } from "../../datasets/widgetQuery";
+import { TABLE_AXIS_LIMIT } from "../widgetSpecs";
 import { LEAF_WIDGET_TYPES, createWidget, isStaticWidget, isSummaryWidget, type DashboardWidget, type DashboardWidgetType } from "../domain";
 
 /** 每种组件的字段区。顺序就是界面上从上到下的顺序。 */
@@ -59,7 +60,7 @@ export function shelfLimit(type: DashboardWidgetType, shelf: ShelfId): number {
   if (shelf === "conditions") return 20;
   if (shelf === "series") return 1;
   if (shelf === "dimensions") return type === "treemap" ? 2 : 1;
-  if (shelf === "rows" || shelf === "columns") return 4;
+  if (shelf === "rows" || shelf === "columns") return TABLE_AXIS_LIMIT;
   if (shelf === "measures") {
     switch (type) {
       case "table": return 12;
@@ -208,6 +209,7 @@ export function addToShelf(widget: DashboardWidget, shelf: ShelfId, name: string
   }
   const current = shelfItems(widget, shelf).filter((n) => n !== name);
   const limit = shelfLimit(widget.type, shelf);
+  if ((shelf === "rows" || shelf === "columns") && current.length >= limit) return widget;
   let next: string[];
   if (limit === 1) next = [name];
   else {
@@ -294,7 +296,7 @@ export function convertWidget(widget: DashboardWidget, type: DashboardWidgetType
       break;
     case "table":
       for (const d of allDims) placements[d] = widget.options.table?.dimensionPlacements?.[d] ?? "row";
-      next = withDims(next, allDims.slice(0, 4), placements);
+      next = withDims(next, allDims.slice(0, TABLE_AXIS_LIMIT), placements);
       next.bindings = { ...next.bindings, seriesDimension: undefined };
       break;
   }

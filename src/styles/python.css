@@ -314,28 +314,6 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
-.sidebar-head {
-  height: 40px;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0 8px 0 12px;
-  border-bottom: 1px solid var(--border);
-}
-.sidebar-head .title {
-  flex: 1;
-  font-size: 14px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--text-3);
-}
-.tree {
-  flex: 1;
-  overflow: auto;
-  padding: 6px 0 20px;
-}
-
 /* Python 运行时安装:按钮 + 进度条。进面板不自动下 180MB,由用户点。 */
 .py-install {
   margin-left: 10px;

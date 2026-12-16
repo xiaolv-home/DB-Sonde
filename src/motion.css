@@ -1,64 +1,20 @@
-/* ============================================================
-   Sonde — 动效与玻璃层
-   ============================================================
-
-   这个文件回答一个问题:「这个应用是怎么动的」。
-
-   为什么单独一份:原来全项目的过渡是散着写的 —— 0.12s、0.09s、0.1s、0.06s,
-   没有一条缓动曲线。速度各不相同、全是线性,人眼看到的就是"每个控件各动各的",
-   那正是塑料感的来源。动效要成体系才显得专业:**同一类交互用同一个时长和曲线**。
-
-   原则:
-     · 动的是 transform 和 opacity —— 这两个不触发布局和重绘,60fps 才稳得住。
-     · **不回弹、不发光、不模糊。** 过冲、辉光、毛玻璃第一眼新鲜,看多了就是廉价;
-       好的界面动效是"没注意到它在动",只觉得顺。
-     · **进得快,退得缓**:鼠标移上去 50ms 就要有回应,移开用 140ms 慢慢退。
-       两头一样快会闪,两头都慢会觉得迟钝。
-     · 位移短、时间短:弹窗只抬 4px,进场不超过 200ms,绝不让人等动画。
-     · **呼吸灯只给"正在发生的事"** —— 连接中、查询跑着、任务在跑。
-   ============================================================ */
-
-/* 胶囊的强调色和「上色浓度」注册成有类型的变量,颜色才能渐变过去。
-   不注册的话,变量一变就是「啪」地一下换掉。 */
-@property --pill-accent {
-  syntax: "<color>";
-  inherits: true;
-  initial-value: #7aa7dd;
-}
-@property --pill-tint {
-  syntax: "<percentage>";
-  inherits: false;
-  initial-value: 0%;
-}
-
+/* Shared interaction timing. Feedback stays on the control that triggered it. */
 :root {
-  /* 时长:按"这个变化有多大"分档,不按控件分 */
-  --dur-0: 50ms;    /* 悬停进入:要立刻有回应 */
-  --dur-1: 140ms;   /* 悬停退出、颜色、图标 */
-  --dur-2: 180ms;   /* 小块进出:菜单、遮罩 */
-  --dur-3: 220ms;   /* 大块进出:弹窗、抽屉 */
-  --dur-travel: 260ms; /* 胶囊滑动 */
-
-  --ease: cubic-bezier(0.22, 0.61, 0.36, 1);        /* 颜色、透明度 */
-  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);       /* 位移:快出、稳稳落位,不过冲 */
-  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);    /* 来回都要顺的 */
-
-  --pill-accent: var(--accent);
+  --dur-0: 0ms;
+  --dur-1: 90ms;
+  --dur-2: 120ms;
+  --dur-3: 140ms;
+  --ease: ease-out;
+  --ease-out: ease-out;
 }
-
-/* 系统里关掉了动效就别动 —— 这不是可选项:有人开这个开关是因为动效会让他头晕。
-   留 1ms 而不是 0,是为了让依赖 transitionend 的代码还能收到事件。 */
 @media (prefers-reduced-motion: reduce) {
   :root {
-    --dur-0: 1ms;
+    --dur-0: 0ms;
     --dur-1: 1ms;
     --dur-2: 1ms;
     --dur-3: 1ms;
-    --dur-travel: 1ms;
   }
-  *,
-  *::before,
-  *::after {
+  *, *::before, *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
@@ -66,128 +22,39 @@
   }
 }
 
-/* ---------- 标签胶囊 ----------------------------------------------------
-   一排可切换项后面跟着的那块底。鼠标在这排上时跟着走,离开就回到选中那项。
-   用 transform 而不是 left:left 每帧都要重新布局,一排标签多起来就掉帧。 */
-.pill-track {
-  position: relative;
+@keyframes sonde-fade {
+  from { opacity: 0; }
 }
 
-.pill {
-  position: absolute;
-  top: 0;
-  left: 0;
-  z-index: 0;
-  pointer-events: none;          /* 它只是背景,别挡住底下的点击 */
-  border-radius: 999px;
-  /* 一块实色,只在选中时兑一点点强调色。不渐变、不模糊、不发光。 */
-  background: color-mix(in srgb, var(--surface-3) calc(100% - var(--pill-tint)), var(--pill-accent));
-  opacity: 0;
-  transition:
-    transform var(--dur-travel) var(--ease-out),
-    width var(--dur-travel) var(--ease-out),
-    height var(--dur-travel) var(--ease-out),
-    --pill-accent var(--dur-2) var(--ease),
-    --pill-tint var(--dur-2) var(--ease),
-    opacity var(--dur-1) var(--ease);
+/* 短请求直接显示结果,不在列表中插入占位行。只延迟可视提示,不延迟请求和操作。 */
+.node-busy,
+.grid-refreshing,
+.grid-loadmore,
+.sql-run-overlay,
+.object-state:has(> .spin),
+.proc-message:has(> .spin) {
+  animation: sonde-fade var(--dur-1) var(--ease) 150ms backwards;
+}
+.refresh-icon { animation: spin .8s linear 150ms infinite; }
+.btn:disabled:has(.refresh-icon) { opacity: 1; }
+
+.modal-backdrop,
+.fe-backdrop,
+.asset-overlay {
+  animation: sonde-fade var(--dur-2) var(--ease);
 }
 
-.pill.visible {
-  opacity: 1;
-}
-
-/* 跟着鼠标走时是"路过",不上色;落到选中项才染一点 ——
-   「临时指着」和「这就是当前项」要看得出区别。 */
-.pill.hovering {
-  --pill-tint: 0%;
-}
-
-.pill.settled {
-  --pill-tint: 16%;
-}
-
-/* 第一次出现别从屏幕左边滑过来 */
-.pill.instant {
-  transition: opacity var(--dur-1) var(--ease);
-}
-
-/* ---------- 呼吸灯 ------------------------------------------------------
-   **只给"正在发生的事"**:连接中、查询在跑、任务在跑。
-   静止的东西加呼吸就是玩具感。 */
-@keyframes sonde-breathe {
-  0%,
-  100% {
-    opacity: 0.45;
-    transform: scale(0.92);
-  }
-  50% {
-    opacity: 1;
-    transform: scale(1);
-  }
-}
-
-.breathe {
-  animation: sonde-breathe 1.8s var(--ease-in-out) infinite;
-  transform-origin: center;
-}
-
-/* 带辉光的呼吸 —— 给状态点用。辉光在伪元素上,不动主体的 box-shadow */
-.breathe-glow {
-  position: relative;
-}
-
-.breathe-glow::after {
-  content: "";
-  position: absolute;
-  inset: -3px;
-  border-radius: 999px;
-  background: radial-gradient(circle, currentColor 0%, transparent 68%);
-  opacity: 0.28;
-  animation: sonde-breathe 1.8s var(--ease-in-out) infinite;
-  pointer-events: none;
-}
-
-/* ---------- 交互的统一手感 ---------------------------------------------
-   :hover 里写的是「进入」的时长,基础规则里写的是「退出」的时长。 */
-.press {
-  transition: transform var(--dur-1) var(--ease);
-}
-
-.press:active {
-  transform: scale(0.985);
-}
-
-.btn:hover,
-.icon-btn:hover,
-.ai-icon:hover,
-.node:hover,
-.qtab:hover,
-.ctx-item:hover,
-.syntax-item:hover,
-.kind-tabs button:hover {
-  transition-duration: var(--dur-0);
-}
-
-/* 按下去的回应要立刻出现,松手再缓缓回去 */
-.btn:active,
-.icon-btn:active,
-.ai-icon:active,
-.kind-tabs button:active {
-  transition-duration: 0ms;
-}
-
-/* 图标按钮按下去缩一点。文字按钮不缩 —— 非整数倍缩放会让字发虚。 */
-.icon-btn:active,
-.ai-icon:active {
-  transform: scale(0.95);
+.syntax-menu {
+  animation: sonde-fade var(--dur-1) var(--ease);
 }
 
 .icon-btn,
 .ai-icon {
-  transition:
-    background var(--dur-1) var(--ease),
-    color var(--dur-1) var(--ease),
-    transform var(--dur-1) var(--ease);
+  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+.icon-btn:active:not(:disabled),
+.ai-icon:active:not(:disabled) {
+  background: var(--surface-3);
 }
 
 /* 键盘焦点。全项目原来只有两处写了 :focus-visible —— 也就是说用键盘走一遍界面,
@@ -197,69 +64,6 @@
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
-}
-
-/* 玻璃胶囊这类自己画底的,焦点圈贴着它的圆角走 */
-[data-pill]:focus-visible {
-  outline-offset: -2px;
-}
-
-/* ---------- 进场 --------------------------------------------------------
-   只做进场不做退场:东西消失本来就不需要解释。只淡入加几像素位移,不缩放 ——
-   缩放的那几帧字是糊的。 */
-
-@keyframes sonde-fade {
-  from { opacity: 0; }
-}
-
-@keyframes sonde-rise {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-
-@keyframes sonde-drop {
-  from {
-    opacity: 0;
-    transform: translateY(-3px);
-  }
-}
-
-.modal-backdrop,
-.fe-backdrop,
-.asset-overlay {
-  animation: sonde-fade var(--dur-2) var(--ease);
-}
-
-.modal-backdrop > .modal,
-.modal-backdrop > .confirm-modal,
-.fe-modal {
-  animation: sonde-rise var(--dur-3) var(--ease-out);
-}
-
-/* 菜单是手点出来的,要最快 */
-.ctx-menu,
-.syntax-menu {
-  animation: sonde-drop 110ms var(--ease-out);
-}
-
-@keyframes sonde-slide-left {
-  from {
-    opacity: 0;
-    transform: translateX(-10px);
-  }
-}
-
-.asset-overlay > .asset-panel {
-  animation: sonde-slide-left var(--dur-3) var(--ease-out);
-}
-
-/* 换主题:整屏淡过去 */
-::view-transition-old(root),
-::view-transition-new(root) {
-  animation-duration: var(--dur-3);
-  animation-timing-function: var(--ease);
 }
 
 /* ---------- 拖动 --------------------------------------------------------

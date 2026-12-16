@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
 import { useI18n } from "../hooks/useI18n";
 
@@ -32,6 +32,8 @@ export function useConfirm(): {
     [],
   );
 
+  useEffect(() => () => { resolveRef.current?.(false); }, []);
+
   const answer = (ok: boolean) => {
     setState(null);
     resolveRef.current?.(ok);
@@ -40,7 +42,11 @@ export function useConfirm(): {
 
   const confirmDialog =
     state === null ? null : (
-      <div className="modal-backdrop" onMouseDown={() => answer(false)}>
+      <div className="modal-backdrop" onMouseDown={() => answer(false)} onKeyDown={event => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        answer(false);
+      }}>
         <div className="modal confirm-modal" role="dialog" aria-modal="true" onMouseDown={(e) => e.stopPropagation()}>
           <div className="modal-head">
             <h3>

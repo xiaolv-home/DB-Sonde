@@ -131,7 +131,7 @@ tr.off .dst-eye { color: var(--text-3); }
 .dst-sql pre { align-self: stretch; margin: 0; padding: 12px; border-radius: var(--radius-sm); background: var(--surface-2); color: var(--text); font-family: var(--editor-font); font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; user-select: text; }
 
 /* 计算 / 分组字段抽屉 */
-.dst-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: 400px; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); animation: sonde-slide-left var(--dur-2) var(--ease-out); }
+.dst-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 5; width: 400px; display: flex; flex-direction: column; border-left: 1px solid var(--border); background: var(--surface); box-shadow: var(--shadow); animation: sonde-fade var(--dur-2) var(--ease-out); }
 .dst-drawer-head { height: 46px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 10px 0 14px; border-bottom: 1px solid var(--border); font-size: 14px; }
 .dst-drawer-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; }
 .dst-drawer-row { display: flex; gap: 8px; align-items: center; }

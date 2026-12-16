@@ -25,7 +25,7 @@ pub fn run_marker(run_id: &str) -> Option<String> {
 ///
 /// 用一条新开的独立连接去发取消:慢查询可能正把连接池占满,从池里借要排队 45 秒。
 pub async fn cancel_marked_query(pool: &DbPool, marker: &str) -> AppResult<u64> {
-    let like = format!("%{marker}%");
+    let like = format!("/* {marker} */ %");
     match pool {
         DbPool::MySql(p) => {
             // 单连接的小池子 = 一条新开的独立连接(直接拿 &mut 连接在命令里会撞 sqlx 的生命周期限制)
@@ -132,6 +132,8 @@ mod cancel_tests {
         let started = Instant::now();
         let running = tokio::spawn({ let db = DbPool::MySql(MySql { pool: pool.clone(), caps: MySqlCaps::FULL }); async move { run_query(&db, &sql, Some(10)).await } });
         tokio::time::sleep(Duration::from_millis(1000)).await;
+        // A valid ID prefix and its longer neighbour must never match.
+        assert_eq!(cancel_marked_query(&db, &run_marker("stop-test").unwrap()).await.unwrap(), 0);
         let cancelled = cancel_marked_query(&db, &marker).await.unwrap();
         assert_eq!(cancelled, 1, "应当找到并取消那一条");
         let outcome = tokio::time::timeout(Duration::from_secs(5), running).await.expect("停止后 5 秒内必须结束").unwrap();

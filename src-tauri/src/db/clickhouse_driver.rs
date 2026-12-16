@@ -92,19 +92,33 @@ pub async fn run_query(handle: &ClickHouseHandle, sql: &str, cap: usize) -> AppR
 pub async fn run_query_with_options(handle: &ClickHouseHandle, sql: &str, cap: usize, options: QueryOptions) -> AppResult<QueryResult> {
     let started = Instant::now();
 
-    if !super::returns_rows(sql) {
-        handle.execute(sql, &options).await?;
+    let text = handle.execute(sql, &options).await?;
+    if text.is_empty() {
+        let rows_affected = (!super::returns_rows(sql)).then_some(0);
         return Ok(QueryResult {
-            additional_results: None,
-            message: Some("语句已执行(ClickHouse 不返回受影响行数)".into()),
-            rows_affected: Some(0),
+            message: rows_affected.map(|_| "语句已执行(ClickHouse 不返回受影响行数)".into()),
+            rows_affected,
             elapsed_ms: started.elapsed().as_millis(),
             ..Default::default()
         });
     }
 
-    let text = handle.execute(&with_json_format(sql), &options).await?;
-    let j: Json = serde_json::from_str(&text).map_err(|e| AppError::msg(format!("解析 ClickHouse 响应失败: {e}")))?;
+    let parsed = serde_json::from_str::<Json>(&text).ok();
+    if let Some(exception) = parsed.as_ref().and_then(|j| j.get("exception")) {
+        return Err(AppError::msg(format!("ClickHouse: {exception}")));
+    }
+    let Some(j) = parsed.filter(|j| j.get("meta").is_some() && j.get("data").is_some()) else {
+        // An explicit FORMAT may return plain text instead of a structured grid.
+        let mut lines = text.lines();
+        let rows = lines.by_ref().take(cap).map(|line| vec![Json::String(line.to_owned())]).collect();
+        return Ok(QueryResult {
+            columns: vec![ColumnMeta { name: "Output".into(), type_name: "String".into() }],
+            rows,
+            truncated: lines.next().is_some(),
+            elapsed_ms: started.elapsed().as_millis(),
+            ..Default::default()
+        });
+    };
     let columns: Vec<ColumnMeta> = j
         .get("meta")
         .and_then(|m| m.as_array())
@@ -159,12 +173,13 @@ pub async fn list_schemas(handle: &ClickHouseHandle) -> AppResult<Vec<String>> {
     Ok(rows_col(&j, "name"))
 }
 
-pub async fn list_tables(handle: &ClickHouseHandle, database: &str) -> AppResult<Vec<TableInfo>> {
+pub async fn list_tables(handle: &ClickHouseHandle, database: &str, table: Option<&str>) -> AppResult<Vec<TableInfo>> {
     let db = if database.is_empty() { handle.database.clone() } else { database.to_string() };
+    let filter = table.map(|name| format!(" AND name = '{}'", lit(name))).unwrap_or_default();
     let j = handle
         .query_json(&format!(
             "SELECT name, engine, total_rows, total_bytes, comment \
-             FROM system.tables WHERE database = '{}' ORDER BY name",
+             FROM system.tables WHERE database = '{}'{filter} ORDER BY name",
             lit(&db)
         ))
         .await?;

@@ -93,57 +93,61 @@ fn oracle_cell(row: &oracle::Row, col_type: &str, i: usize) -> Value {
     }
 }
 
+fn oracle_result(rows: oracle::ResultSet<'_, oracle::Row>, cap: usize, started: Instant) -> AppResult<QueryResult> {
+    let columns = rows.column_info().iter().map(|c| ColumnMeta {
+        name: c.name().to_string(),
+        type_name: c.oracle_type().to_string(),
+    }).collect();
+    let col_types: Vec<String> = rows.column_info().iter()
+        .map(|c| c.oracle_type().to_string().to_ascii_uppercase())
+        .collect();
+    let mut out = Vec::new();
+    let mut truncated = false;
+    for row in rows {
+        let row = row.map_err(oe)?;
+        if out.len() >= cap {
+            truncated = true;
+            break;
+        }
+        out.push(col_types.iter().enumerate().map(|(i, ty)| oracle_cell(&row, ty, i)).collect());
+    }
+    Ok(QueryResult {
+        columns,
+        rows: out,
+        truncated,
+        elapsed_ms: started.elapsed().as_millis(),
+        ..Default::default()
+    })
+}
+
 fn run_query_blocking(conn: &oracle::Connection, sql: &str, cap: usize) -> AppResult<QueryResult> {
     let started = Instant::now();
-    if crate::db::returns_rows(sql) {
-        let rows = conn.query(sql, &[]).map_err(oe)?;
-        let columns: Vec<ColumnMeta> = rows
-            .column_info()
-            .iter()
-            .map(|c| ColumnMeta {
-                name: c.name().to_string(),
-                type_name: c.oracle_type().to_string(),
-            })
-            .collect();
-        let col_types: Vec<String> = rows
-            .column_info()
-            .iter()
-            .map(|c| c.oracle_type().to_string().to_ascii_uppercase())
-            .collect();
-        let mut out: Vec<Vec<Value>> = Vec::new();
-        let mut truncated = false;
-        for row in rows {
-            if out.len() >= cap {
-                truncated = true;
-                break;
-            }
-            let row = row.map_err(oe)?;
-            let mut cells = Vec::with_capacity(col_types.len());
-            for (i, ty) in col_types.iter().enumerate() {
-                cells.push(oracle_cell(&row, ty, i));
-            }
-            out.push(cells);
-        }
-        Ok(QueryResult {
-        additional_results: None,
-            columns,
-            rows: out,
-            rows_affected: None,
-            truncated,
-            elapsed_ms: started.elapsed().as_millis(),
-            message: None,
-        })
-    } else {
-        let stmt = conn.execute(sql, &[]).map_err(oe)?;
-        let affected = stmt.row_count().unwrap_or(0);
-        Ok(QueryResult {
-        additional_results: None,
-            rows_affected: Some(affected),
-            message: Some(format!("{affected} row(s) affected")),
-            elapsed_ms: started.elapsed().as_millis(),
-            ..Default::default()
-        })
+    let mut stmt = conn.statement(sql).build().map_err(oe)?;
+    if stmt.is_query() {
+        return oracle_result(stmt.query(&[]).map_err(oe)?, cap, started);
     }
+
+    stmt.execute(&[]).map_err(oe)?;
+    let supports_implicit_results = |v: oracle::Version| (v.major(), v.minor()) >= (12, 1);
+    if stmt.is_plsql()
+        && oracle::Version::client().is_ok_and(supports_implicit_results)
+        && conn.server_version().is_ok_and(|(version, _)| supports_implicit_results(version))
+    {
+        let mut sets = Vec::new();
+        while let Some(mut cursor) = stmt.implicit_result().map_err(oe)? {
+            sets.push(oracle_result(cursor.query().map_err(oe)?, cap, started)?);
+        }
+        if !sets.is_empty() {
+            return Ok(crate::db::routines::combine(sets));
+        }
+    }
+    let affected = stmt.row_count().unwrap_or(0);
+    Ok(QueryResult {
+        rows_affected: Some(affected),
+        message: Some(format!("{affected} row(s) affected")),
+        elapsed_ms: started.elapsed().as_millis(),
+        ..Default::default()
+    })
 }
 
 pub async fn run_query(handle: &Handle, sql: &str, cap: usize) -> AppResult<QueryResult> {
@@ -168,13 +172,14 @@ pub async fn list_schemas(handle: &Handle) -> AppResult<Vec<String>> {
     .map_err(|e| AppError::msg(format!("oracle task failed: {e}")))?
 }
 
-pub async fn list_tables(handle: &Handle, owner: &str) -> AppResult<Vec<TableInfo>> {
+pub async fn list_tables(handle: &Handle, owner: &str, table: Option<&str>) -> AppResult<Vec<TableInfo>> {
     let h = handle.clone();
-    let owner = owner.to_string();
+    let tables = meta::tables_sql(owner, table);
+    let views = meta::views_sql(owner, table);
     tokio::task::spawn_blocking(move || {
         let conn = h.lock().map_err(|_| AppError::msg("oracle connection busy"))?;
-        let mut out: Vec<TableInfo> = fetch_strings(&conn, &meta::tables_sql(&owner))?.iter().filter_map(|r| meta::table_from(r)).collect();
-        out.extend(fetch_strings(&conn, &meta::views_sql(&owner))?.iter().filter_map(|r| meta::view_from(r)));
+        let mut out: Vec<TableInfo> = fetch_strings(&conn, &tables)?.iter().filter_map(|r| meta::table_from(r)).collect();
+        out.extend(fetch_strings(&conn, &views)?.iter().filter_map(|r| meta::view_from(r)));
         Ok(out)
     })
     .await

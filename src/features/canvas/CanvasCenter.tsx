@@ -11,7 +11,7 @@ import "./canvas.css";
 import type { CanvasDoc } from "./canvasModel";
 import { useCanvasCenter } from "./canvasCenterStore";
 
-const CanvasOverlay = lazy(() => import("./CanvasEditor"));
+const CanvasOverlay = lazy(() => import("./CanvasOverlay"));
 
 const ago = (ts: number) => {
   const min = Math.round((Date.now() - ts) / 60_000);

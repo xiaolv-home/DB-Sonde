@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, Palette, SunMoon } from "lucide-react";
 import { useApp } from "../store/appStore";
 import { useI18n } from "../hooks/useI18n";
@@ -16,40 +16,86 @@ function PalettePicker({ icon, title, items, current, onPick }: {
   onPick: (id: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const hostRef = useRef<HTMLDivElement | null>(null);
+  const hostRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  const listId = useId();
 
-  // 点外面或按 Esc 关掉
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (!hostRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") setOpen(false);
-    };
-    document.addEventListener("mousedown", onDown);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDown);
-      document.removeEventListener("keydown", onKey);
-    };
+  useLayoutEffect(() => {
+    if (open) listRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus();
   }, [open]);
 
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (event: PointerEvent) => {
+      if (!hostRef.current?.contains(event.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  const close = () => {
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const handleKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      close();
+      return;
+    }
+    const options = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>('[role="option"]') ?? []);
+    if (!options.length) return;
+    const index = options.indexOf(document.activeElement as HTMLButtonElement);
+    let next = index;
+    if (event.key === "ArrowDown") next = (index + 1) % options.length;
+    else if (event.key === "ArrowUp") next = (index - 1 + options.length) % options.length;
+    else if (event.key === "Home") next = 0;
+    else if (event.key === "End") next = options.length - 1;
+    else return;
+    event.preventDefault();
+    options[next]?.focus();
+  };
+
   return (
-    <div className="syntax-picker" ref={hostRef}>
-      <button className="icon-btn" title={title} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+    <div
+      className="syntax-picker"
+      ref={hostRef}
+      onBlur={(event) => {
+        if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+    >
+      <button
+        ref={triggerRef}
+        className="icon-btn"
+        title={title}
+        aria-label={title}
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
         {icon}
       </button>
       {open && (
-        <div className="syntax-menu" role="listbox" aria-label={title}>
+        <div className="syntax-menu" id={listId} ref={listRef} role="listbox" aria-label={title} onKeyDown={handleKeys}>
           <div className="syntax-menu-title">{title}</div>
           {items.map((item) => (
             <button
               key={item.id}
               role="option"
+              tabIndex={-1}
               aria-selected={item.id === current}
               className={"syntax-item" + (item.id === current ? " is-active" : "")}
-              onClick={() => { onPick(item.id); setOpen(false); }}
+              onClick={() => { onPick(item.id); close(); }}
             >
               <span className="syntax-swatch" aria-hidden="true">
                 {item.swatch.map((c) => <i key={c} style={{ background: c }} />)}

@@ -12,7 +12,7 @@ import { sql as sqlLang } from "@codemirror/lang-sql";
 import { syntaxHighlighting } from "@codemirror/language";
 import { ArrowRight, Database, Loader2, Plus, ScanSearch, Search, Sparkles, Table2, Trash2, X } from "lucide-react";
 import { useConfirm } from "../../../components/useConfirm";
-import { editorTheme, highlight } from "../../../components/SqlEditor";
+import { editorTheme, highlight } from "../../../components/codeEditorTheme";
 import { MenuItem, Pop, Seg } from "../../../components/StudioKit";
 import { JOIN_OPS, buildDatasetSql, type Dataset, type DatasetJoinCond, type DatasetJoinKind, type DatasetJoinNode, type DatasetSourceJoin } from "../domain";
 import { guessJoinAcross, recommendTables } from "../inferJoin";

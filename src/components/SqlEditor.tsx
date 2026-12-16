@@ -14,14 +14,14 @@ import {
 } from "@codemirror/lang-sql";
 import { EditorView, keymap } from "@codemirror/view";
 import { EditorState, Prec } from "@codemirror/state";
-import { HighlightStyle, syntaxHighlighting } from "@codemirror/language";
+import { syntaxHighlighting } from "@codemirror/language";
 import {
   autocompletion,
   completionKeymap,
   type CompletionSource,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import { tags as t } from "@lezer/highlight";
+import { editorTheme, highlight } from "./codeEditorTheme";
 import type { DbKind } from "../types";
 import type { CompletionCatalog } from "../types";
 import type { SQLNamespace } from "@codemirror/lang-sql";
@@ -29,6 +29,20 @@ import { keywordUpperEdits, type Edit } from "../lib/keywordCase";
 import { sqlPunctuationInput } from "./sqlPunctuationInput";
 import { editorKit } from "./editorKit";
 
+// @uiw 通过引用判断是否重配编辑器。普通输入只更新 value。
+const SQL_BASIC_SETUP = {
+  lineNumbers: true,
+  foldGutter: false,
+  highlightActiveLine: true,
+  highlightActiveLineGutter: true,
+  // SQL 补全和快捷键由下面的 extensions 提供。
+  autocompletion: false,
+  // 用我们自己的查找 / 替换条(editorSearch),不要 CodeMirror 自带的英文面板
+  searchKeymap: false,
+  bracketMatching: true,
+  closeBrackets: true,
+  indentOnInput: true,
+};
 
 /** As you type or paste, fold SQL *keywords* to upper case once each word is
  *  finished — identifiers (table/column names) are left exactly as written. */
@@ -81,79 +95,6 @@ function codeMirrorDialect(kind?: DbKind) {
   }
 }
 
-export const editorTheme = EditorView.theme({
-  "&": {
-    backgroundColor: "var(--bg)",
-    color: "var(--text)",
-    height: "100%",
-  },
-  ".cm-content": {
-    caretColor: "var(--accent)",
-    padding: "10px 0",
-    lineHeight: "1.65",
-  },
-  ".cm-line": { padding: "0 8px" },
-  ".cm-cursor, .cm-dropCursor": {
-    borderLeftColor: "var(--accent)",
-    borderLeftWidth: "2px",
-    marginLeft: "-1px",
-  },
-  // Caret glide (first-version feel).
-  ".cm-cursorLayer .cm-cursor": {
-    transition: "left 55ms ease-out, top 55ms ease-out",
-  },
-  // Blink as a gentle fade instead of CodeMirror's hard steps() blink.
-  // CodeMirror already restarts the blink on every move, so the caret stays
-  // solid while you type and fades softly only once you pause — like VSCode.
-  ".cm-cursorLayer": { animationTimingFunction: "ease-in-out !important" },
-  "&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection":
-    {
-      backgroundColor: "var(--sel)",
-    },
-  ".cm-activeLine": { backgroundColor: "color-mix(in srgb, var(--surface-2) 55%, transparent)" },
-  ".cm-gutters": {
-    backgroundColor: "var(--surface)",
-    color: "var(--text-3)",
-    border: "none",
-    borderRight: "1px solid var(--border)",
-  },
-  ".cm-activeLineGutter": { backgroundColor: "var(--surface-2)" },
-  ".cm-tooltip": {
-    backgroundColor: "var(--surface-3)",
-    border: "1px solid var(--border-2)",
-    borderRadius: "8px",
-    boxShadow: "var(--shadow)",
-  },
-  ".cm-tooltip-autocomplete ul li[aria-selected]": {
-    backgroundColor: "var(--accent)",
-    color: "var(--accent-ink)",
-  },
-  ".cm-tooltip-autocomplete ul li": { padding: "3px 8px" },
-});
-
-export const highlight = HighlightStyle.define([
-  {
-    tag: [t.keyword, t.modifier, t.operatorKeyword, t.controlKeyword, t.definitionKeyword],
-    color: "var(--syn-keyword)",
-    fontWeight: "600",
-  },
-  { tag: [t.string, t.special(t.string), t.regexp], color: "var(--syn-string)" },
-  { tag: [t.number, t.integer, t.float], color: "var(--syn-number)" },
-  { tag: [t.bool, t.null, t.atom], color: "var(--syn-number)", fontWeight: "600" },
-  {
-    tag: [t.function(t.variableName), t.function(t.propertyName), t.macroName],
-    color: "var(--syn-func)",
-  },
-  { tag: [t.typeName, t.className, t.namespace], color: "var(--syn-type)" },
-  { tag: [t.comment, t.lineComment, t.blockComment], color: "var(--syn-comment)", fontStyle: "italic" },
-  {
-    tag: [t.operator, t.compareOperator, t.arithmeticOperator, t.logicOperator, t.bitwiseOperator],
-    color: "var(--syn-operator)",
-  },
-  { tag: [t.punctuation, t.separator, t.paren, t.bracket, t.squareBracket], color: "var(--syn-punct)" },
-  { tag: [t.variableName, t.propertyName, t.labelName, t.name], color: "var(--syn-variable)" },
-]);
-
 export interface EditorAiContext {
   x: number;
   y: number;
@@ -186,7 +127,7 @@ export default function SqlEditor({
   onAiInvoke,
 }: Props) {
   const viewRef = useRef<EditorView | null>(null);
-  /* 回调放进 ref,不进 extensions 的依赖。
+  /* 执行和选区回调放进 ref,不进 extensions 的依赖。
      父组件传进来的是内联箭头函数(每次渲染都是新的),列进依赖的话
      **每一次父组件重渲染都会重算 extensions**,而 @uiw/react-codemirror 看到
      新数组就会把整个编辑器重新配置一遍(reconfigure)。
@@ -294,7 +235,7 @@ export default function SqlEditor({
   };
 
   return (
-    <div className="cm-host" onContextMenu={onContextMenu}>
+    <div className="cm-host sql-editor" onContextMenu={onContextMenu}>
       <CodeMirror
         value={value}
         theme="none"
@@ -308,20 +249,7 @@ export default function SqlEditor({
         onCreateEditor={(view) => {
           viewRef.current = view;
         }}
-        basicSetup={{
-          lineNumbers: true,
-          foldGutter: false,
-          highlightActiveLine: true,
-          highlightActiveLineGutter: true,
-          // We supply our own autocompletion (schema-boosted) + completionKeymap
-          // in `extensions`, so disable basicSetup's default to avoid a conflict.
-          autocompletion: false,
-          // 用我们自己的查找 / 替换条(editorSearch),不要 CodeMirror 自带的英文面板
-          searchKeymap: false,
-          bracketMatching: true,
-          closeBrackets: true,
-          indentOnInput: true,
-        }}
+        basicSetup={SQL_BASIC_SETUP}
       />
     </div>
   );

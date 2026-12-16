@@ -1,12 +1,14 @@
+import type { TableLayoutChange } from "../tableLayout";
 import { useCallback, useMemo } from "react";
 import type { QueryResult } from "../../../types";
-import type { DashboardDrillFilter, DashboardWidget } from "../domain";
+import type { DashboardTableOptions, DashboardDrillFilter, DashboardWidget } from "../domain";
 import type { ResolvedDashboardMetric } from "../metrics";
 import DashboardTable from "../components/DashboardTable";
 import type { TableColumnSpec } from "../pivot";
 import { metricLabel } from "./metricUtils";
 
 interface Props {
+  onTableChange?: TableLayoutChange;
   widget: DashboardWidget;
   result: QueryResult;
   resolvedMetrics: ResolvedDashboardMetric[];
@@ -16,7 +18,7 @@ interface Props {
 }
 
 /** 明细/透视表:绑定的度量为指标列,其余列一律视为维度(天然支持多维度)。 */
-export default function TableWidget({ widget, result, resolvedMetrics, secondaryMetrics, dimensionLabels, onDrill }: Props) {
+export default function TableWidget({ onTableChange, widget, result, resolvedMetrics, secondaryMetrics, dimensionLabels, onDrill }: Props) {
   /* 列清单必须记住。表格里那几个 useMemo 全以 columns 为依赖,这里每次渲染都造一个
      新数组的话,它们一次也命中不了 —— 于是父组件任何一次重渲染(改个绑定、保存一下、
      点开个下拉),整张透视表都要按 500 行 × 上千列重算一遍再全量重绘。
@@ -40,8 +42,14 @@ export default function TableWidget({ widget, result, resolvedMetrics, secondary
     [onDrill, widget.datasetId],
   );
 
+  const resize = useCallback(
+    (patch: Partial<DashboardTableOptions>) => onTableChange?.(widget.id, patch),
+    [onTableChange, widget.id],
+  );
+
   return (
     <DashboardTable
+      onResize={onTableChange ? resize : undefined}
       columns={specs}
       rows={result.rows}
       options={widget.options.table}

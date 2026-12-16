@@ -4,19 +4,21 @@ import { nanoid } from "nanoid";
 import { CheckCircle2, XCircle, Loader2, X, Info } from "lucide-react";
 import { useApp } from "../store/appStore";
 import { api } from "../lib/api";
+import { connectionEndpointChanged } from "../store/connectionsSlice";
+import { hasRunningTask } from "../lib/workspaceSession";
 import { DB_KINDS, COMPAT_PRESETS, type ConnectionConfig, type DbKind } from "../types";
 import { useI18n } from "../hooks/useI18n";
 
 const PRESET_COLORS = [
-  "#7c9cff",
-  "#4ec9b0",
-  "#e5b567",
-  "#c586c0",
-  "#ff8fa3",
-  "#56b6c2",
-  "#7cc993",
-  "#f78c6c",
-];
+  ["#6c8fae", "钢蓝", "Steel blue"],
+  ["#5e968c", "青绿", "Teal"],
+  ["#b09768", "赭黄", "Ochre"],
+  ["#947d9d", "灰紫", "Violet"],
+  ["#b8818a", "灰玫瑰", "Rose"],
+  ["#698e9d", "蓝灰", "Blue gray"],
+  ["#7c9b75", "苔绿", "Moss green"],
+  ["#b08773", "陶棕", "Clay"],
+] as const;
 
 function defaults(editing?: ConnectionConfig): ConnectionConfig {
   return (
@@ -35,7 +37,7 @@ function defaults(editing?: ConnectionConfig): ConnectionConfig {
 }
 
 export default function ConnectionDialog() {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const editing = useApp((s) => s.dialogEditing);
   const [cfg, setCfg] = useState<ConnectionConfig>(defaults(editing));
   const [password, setPassword] = useState("");
@@ -72,6 +74,15 @@ export default function ConnectionDialog() {
     try {
       const name = cfg.name.trim() || defaultName(cfg);
       const toSave = { ...cfg, name };
+      if (editing && connectionEndpointChanged(editing, toSave)) {
+        const state = useApp.getState();
+        if (state.connecting[toSave.id] || state.tabs.some(tab =>
+          tab.connId === toSave.id && (hasRunningTask(tab) || state.dirtyTabs[tab.id]))) {
+          throw new Error(language === "en"
+            ? "Finish running tasks and save or discard table edits before changing this connection."
+            : "请先结束正在运行的任务，并保存或撤销表格修改，再更改连接。");
+        }
+      }
       await api.saveConnection(toSave);
       await useApp.getState().refreshConnections();
       if (!isSqlite && password) {
@@ -148,22 +159,39 @@ export default function ConnectionDialog() {
 
           <div className="form-row">
             <label>{t("connection.color")}</label>
-            <div className="color-swatches">
-              <span
+            <div className="color-swatches" role="group" aria-label={t("connection.color")}>
+              <button
+                type="button"
                 className={`swatch none ${!cfg.color ? "on" : ""}`}
                 title={t("connection.colorNone")}
+                aria-label={t("connection.colorNone")}
+                aria-pressed={!cfg.color}
                 onClick={() => patch({ color: null })}
               >
                 <X size={12} />
-              </span>
-              {PRESET_COLORS.map((c) => (
+              </button>
+              {PRESET_COLORS.map(([color, zh, en]) => {
+                const label = language === "zh-CN" ? zh : en;
+                return (
+                  <button
+                    type="button"
+                    key={color}
+                    className={`swatch ${cfg.color === color ? "on" : ""}`}
+                    title={label}
+                    aria-label={label}
+                    aria-pressed={cfg.color === color}
+                    style={{ backgroundColor: color }}
+                    onClick={() => patch({ color })}
+                  />
+                );
+              })}
+              {cfg.color && !PRESET_COLORS.some(([color]) => color === cfg.color) && (
                 <span
-                  key={c}
-                  className={`swatch ${cfg.color === c ? "on" : ""}`}
-                  style={{ background: c }}
-                  onClick={() => patch({ color: c })}
+                  className="swatch on"
+                  title={cfg.color}
+                  style={{ backgroundColor: cfg.color }}
                 />
-              ))}
+              )}
             </div>
           </div>
 

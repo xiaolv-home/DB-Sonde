@@ -36,7 +36,7 @@ export default function StartPage() {
     <div className="start-page">
       <div className="start-column">
         <header className="start-head">
-          <img src="/db-sonde.png" alt="" />
+          <img className="brand-icon" src="/db-sonde.png" alt="" />
           <div>
             <h1>DB Sonde</h1>
             <p>{t("start.tagline")}</p>

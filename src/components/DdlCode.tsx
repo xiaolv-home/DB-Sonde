@@ -3,7 +3,7 @@ import CodeMirror, { EditorView } from "@uiw/react-codemirror";
 import { sql as sqlLang } from "@codemirror/lang-sql";
 import { syntaxHighlighting } from "@codemirror/language";
 import { Copy } from "lucide-react";
-import { editorTheme, highlight } from "./SqlEditor";
+import { editorTheme, highlight } from "./codeEditorTheme";
 import { formatDdl } from "../lib/formatDdl";
 import { useI18n } from "../hooks/useI18n";
 import { useApp } from "../store/appStore";

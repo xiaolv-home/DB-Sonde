@@ -64,7 +64,7 @@ export interface StructuredResult<T> {
 }
 
 function baseUrlOf(config: AiConfig, provider: AiProvider): { url: string; apiKey?: string; } {
-  if (provider === "local") return { url: config.local.baseUrl };
+  if (provider === "local") return { url: config.local.baseUrl, apiKey: config.local.apiKey };
   if (provider === "cloud") return { url: config.cloud.baseUrl, apiKey: config.cloud.apiKey };
   return { url: config.builtin.baseUrl };
 }
@@ -176,6 +176,8 @@ export async function callStructured<T>(
   const maxRepairs = call.maxRepairs ?? 2;
   const started = Date.now();
   const schemaText = JSON.stringify(call.schema);
+  const extra = config.instructions?.analysis?.trim();
+  const system = extra ? `${call.system}\n\n用户设置的分析偏好（适用于当前任务范围）：\n${extra}` : call.system;
 
   let mode: StructuredMode = "json_schema";
   let promptTokens = 0;
@@ -185,7 +187,7 @@ export async function callStructured<T>(
   let lastErrors: string[] = ["没有任何输出"];
   let lastRaw = "";
   const history: ChatMessage[] = [
-    { role: "system", content: call.system },
+    { role: "system", content: system },
     { role: "user", content: call.images?.length ? [{ type: "text", text: call.user }, ...call.images.map((url) => ({ type: "image_url" as const, image_url: { url } }))] : call.user },
   ];
 
@@ -194,7 +196,7 @@ export async function callStructured<T>(
     let text: string;
     try {
       const out = await once(call, binding, mode, mode === "json_schema" ? history : [
-        { role: "system", content: `${call.system}\n\n输出必须满足这个 JSON Schema:\n${schemaText}\n\n只输出一个 JSON 对象,前后不要有任何文字或 \`\`\` 包裹。` },
+        { role: "system", content: `${system}\n\n输出必须满足这个 JSON Schema:\n${schemaText}\n\n只输出一个 JSON 对象,前后不要有任何文字或 \`\`\` 包裹。` },
         ...history.slice(1),
       ], config, request, () => { attempts++; });
       text = out.text;

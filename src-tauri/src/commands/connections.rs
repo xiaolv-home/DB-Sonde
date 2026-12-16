@@ -1,5 +1,7 @@
 //! 连接:保存的连接配置、测试 / 连上 / 断开,以及本地 SQLite 示例库。
 
+use std::sync::Arc;
+
 use tauri::{AppHandle, Manager, State};
 
 use super::{clear_database_pools, clear_session, ActiveConn, AppState};
@@ -15,17 +17,34 @@ pub fn list_connections(app: AppHandle) -> AppResult<Vec<ConnectionConfig>> {
     store::load_connections(&app)
 }
 
-#[tauri::command(async)]
-pub fn save_connection(app: AppHandle, config: ConnectionConfig) -> AppResult<ConnectionConfig> {
+fn same_endpoint(a: &ConnectionConfig, b: &ConnectionConfig) -> bool {
+    a.kind == b.kind && a.host == b.host && a.port == b.port &&
+        a.database == b.database && a.username == b.username &&
+        a.ssl_mode == b.ssl_mode && a.oracle_thick == b.oracle_thick
+}
+
+#[tauri::command]
+pub async fn save_connection(app: AppHandle, state: State<'_, AppState>, config: ConnectionConfig) -> AppResult<ConnectionConfig> {
+    let _profile_lock = state.connection_changes.lock().await;
     let mut list = store::load_connections(&app)?;
+    let mut endpoint_changed = false;
     if let Some(existing) = list.iter_mut().find(|c| c.id == config.id) {
+        endpoint_changed = !same_endpoint(existing, &config);
+        if endpoint_changed && state.autocommit.read().await.get(&config.id) == Some(&false) {
+            return Err(AppError::msg("请先结束手动事务模式，再修改连接地址或凭据配置。"));
+        }
         if crate::credentials::account(existing) != crate::credentials::account(&config) { crate::credentials::remove(&app, existing)?; }
         *existing = config.clone();
     } else {
         list.push(config.clone());
     }
+    let mut conns = state.conns.write().await;
     store::save_connections(&app, &list)?;
-
+    if endpoint_changed {
+        conns.remove(&config.id);
+        clear_database_pools(&state, &config.id).await;
+        clear_session(&state, &config.id).await;
+    }
     Ok(config)
 }
 
@@ -35,6 +54,7 @@ pub async fn delete_connection(
     state: State<'_, AppState>,
     id: String,
 ) -> AppResult<()> {
+    let _profile_lock = state.connection_changes.lock().await;
     let mut list = store::load_connections(&app)?;
     if let Some(config) = list.iter().find(|c| c.id == id) { crate::credentials::remove(&app, config)?; }
     list.retain(|c| c.id != id);
@@ -90,6 +110,10 @@ pub async fn connect(
         };
         if !supplied && auth_error { AppError::msg("CREDENTIAL_REJECTED: 保存的密码已失效，请重新输入") } else { error }
     })?;
+    let _profile_lock = state.connection_changes.lock().await;
+    if !store::load_connections(&app)?.iter().any(|saved| saved.id == id && same_endpoint(saved, &cfg)) {
+        return Err(AppError::msg("连接配置已变更，请按新的配置重新连接。"));
+    }
     // Only successful authentication may replace saved credentials.
     let credential_warning = if supplied && cfg.kind != DbKind::Sqlite {
         crate::credentials::save(&app, &cfg, pw.as_deref().unwrap_or("")).err().map(|_| "连接成功，但凭据未能保存。请检查本地凭据文件权限或完整性。".to_string())
@@ -109,11 +133,13 @@ pub async fn connect(
         manual_transactions: db::supports_session_tx(&info.pool),
     };
 
+    let mut conns = state.conns.write().await;
     clear_database_pools(&state, &id).await;
     clear_session(&state, &id).await;
-    state.conns.write().await.insert(
+    conns.insert(
         id,
         ActiveConn {
+            session: Arc::new(()),
             kind: cfg.kind,
             pool: info.pool,
             current_database: info.current_database,
@@ -126,6 +152,7 @@ pub async fn connect(
 
 #[tauri::command]
 pub async fn disconnect(state: State<'_, AppState>, id: String) -> AppResult<()> {
+    let _profile_lock = state.connection_changes.lock().await;
     state.conns.write().await.remove(&id);
     clear_database_pools(&state, &id).await;
     clear_session(&state, &id).await;

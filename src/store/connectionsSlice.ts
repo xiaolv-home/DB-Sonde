@@ -5,6 +5,10 @@ import type { AppSlice } from "./appTypes";
 import { connKey } from "./stateKeys";
 import { connectionNode } from "./treeModel";
 import { applyConnOrder, loadConnOrder } from "./treePreferences";
+export function connectionEndpointChanged(previous: ConnectionConfig, next: ConnectionConfig) {
+    const keys = ["kind", "host", "port", "username", "database", "sslMode", "oracleThick"] as const;
+    return keys.some(key => previous[key] !== next[key]);
+}
 const sessionPasswords = new Map<string, string>();
 type ConnectionsSlice = AppSlice<
   | "connections"
@@ -12,7 +16,6 @@ type ConnectionsSlice = AppSlice<
   | "connectionsError"
   | "restoreNotice"
   | "meta"
-  | "databases"
   | "autocommit"
   | "connecting"
   | "dialogOpen"
@@ -34,7 +37,6 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     connectionsReady: false,
     restoreNotice: {},
     meta: {},
-    databases: {},
     autocommit: {},
     connecting: {},
     dialogOpen: false,
@@ -46,12 +48,18 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     },
     async refreshConnections() {
         const connections = applyConnOrder(await api.listConnections(), loadConnOrder());
-        for (const previous of get().connections) {
-            const next = connections.find(c => c.id === previous.id);
-            if (!next || ["kind", "host", "port", "username", "database", "sslMode"].some(key => previous[key as keyof ConnectionConfig] !== next[key as keyof ConnectionConfig]))
-                sessionPasswords.delete(previous.id);
-        }
-        const nodes = { ...get().nodes };
+        const live = new Map(connections.map(connection => [connection.id, connection]));
+        const invalidated = new Set(get().connections.flatMap(previous => {
+            const next = live.get(previous.id);
+            return !next || connectionEndpointChanged(previous, next) ? [previous.id] : [];
+        }));
+        for (const id of invalidated) sessionPasswords.delete(id);
+        const keep = (id: string) => live.has(id) && !invalidated.has(id);
+        const state = get();
+        const nodes = Object.fromEntries(Object.entries(state.nodes).filter(([, node]) => keep(node.connId)));
+        const meta = Object.fromEntries(Object.entries(state.meta).filter(([id]) => keep(id)));
+        const catalogs = Object.fromEntries(Object.entries(state.catalogs).filter(([key]) => keep(key.split("\u0000")[0])));
+        const autocommit = Object.fromEntries(Object.entries(state.autocommit).filter(([id]) => keep(id)));
         const rootKeys: string[] = [];
         for (const c of connections) {
             const key = connKey(c.id);
@@ -61,14 +69,13 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
             else
                 nodes[key] = { ...nodes[key], label: c.name };
         }
-        set({ connections, nodes, rootKeys, connectionsReady: true, connectionsError: undefined });
+        set({ connections, nodes, rootKeys, meta, catalogs, autocommit, connectionsReady: true, connectionsError: undefined });
         // A tab that outlives its connection is stranded: it cannot connect and it
         // cannot close itself, so it sits on "connect and open" forever — and since
         // the workspace is persisted, restarting brings it right back. Clean up here
         // rather than in deleteConnection so a connection removed any other way is
         // covered too. Same rule treeSlice uses when a database or table is dropped:
         // close the object browsers, keep the SQL the user wrote in query tabs.
-        const live = new Set(connections.map(c => c.id));
         for (const tab of get().tabs)
             if ((tab.kind === "table" || tab.kind === "database" || tab.kind === "routine") &&
                 tab.connId && !live.has(tab.connId))
@@ -77,16 +84,6 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     async deleteConnection(id) {
         await api.deleteConnection(id);
         sessionPasswords.delete(id);
-        const nodes = { ...get().nodes };
-        delete nodes[connKey(id)];
-        const meta = { ...get().meta };
-        delete meta[id];
-        const catalogs = { ...get().catalogs };
-        for (const key of Object.keys(catalogs)) {
-            if (key.startsWith(`${id}\u0000`))
-                delete catalogs[key];
-        }
-        set({ meta, catalogs });
         await get().refreshConnections();
         get().showToast({ kind: "info", text: translate(get().language, "connection.removed") });
     },
@@ -126,12 +123,6 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
                 await get().loadChildren(key);
             }
             void get().loadCatalog(id, meta.currentDatabase);
-            if (meta.hasMultipleDatabases) {
-                void api
-                    .listDatabases(id)
-                    .then((dbs) => set((s) => ({ databases: { ...s.databases, [id]: dbs } })))
-                    .catch(() => { });
-            }
             if (source === "manual" || meta.credentialWarning) get().showToast({
                 kind: meta.credentialWarning ? "warn" : "success",
                 text: meta.credentialWarning ?? translate(get().language, "connection.success", {
@@ -188,7 +179,7 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
                 delete nodes[k];
         }
         if (nodes[key]) {
-            nodes[key] = { ...nodes[key], childKeys: [], loaded: false, expanded: false };
+            nodes[key] = { ...nodes[key], childKeys: [], loaded: false, loading: false, expanded: false };
         }
         set(s => ({ meta, autocommit, catalogs, nodes,
             restoreNotice: { ...s.restoreNotice, [id]: translate(s.language, "workspace.connectionClosed") },
@@ -196,8 +187,10 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     },
     async setAutocommit(connId, enabled, database) {
         try {
+            const commitsSession = enabled && get().autocommit[connId] === false;
             await api.setAutocommit(connId, enabled, database);
             set((s) => ({ autocommit: { ...s.autocommit, [connId]: enabled } }));
+            if (commitsSession) void get().refreshNode(connKey(connId), { silent: true, deep: true });
         } catch (e) {
             get().showToast({ kind: "error", text: String(e) });
         }
@@ -205,6 +198,7 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     async commitSession(connId) {
         try {
             await api.commitSession(connId);
+            void get().refreshNode(connKey(connId), { silent: true, deep: true });
             get().showToast({ kind: "success", text: translate(get().language, "tx.committed") });
         }
         catch (e) {
@@ -214,6 +208,17 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     async rollbackSession(connId) {
         try {
             await api.rollbackSession(connId);
+            // Invalidate open inspectors. Keep drafts until explicitly discarded or saved.
+            set(s => ({ tabs: s.tabs.map(tab => {
+                if (tab.connId !== connId) return tab;
+                if (tab.kind === "table") return { ...tab, dataRevision: (tab.dataRevision ?? 0) + 1 };
+                if (tab.kind === "query" && tab.executions.length > 0) {
+                    // Keep the snapshot for export. Never replay arbitrary SQL.
+                    return { ...tab, rolledBack: true };
+                }
+                return tab;
+            }) }));
+            void get().refreshNode(connKey(connId), { silent: true, deep: true });
             get().showToast({ kind: "success", text: translate(get().language, "tx.rolledBack") });
         }
         catch (e) {

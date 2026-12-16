@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import type { CSSProperties, HTMLAttributes } from "react";
+import { useMemo, type CSSProperties, type HTMLAttributes } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -20,7 +20,7 @@ import { useViewportFit } from "../hooks/useViewportFit";
 import type { Cell, ColumnMeta } from "../types";
 import type { FilterCond, FilterOp, GridSort } from "../lib/queryResultView";
 import {
-  aggregate,
+  type LineAggregate,
   cellText,
   coerceFilterValue,
   FILTER_OPS,
@@ -76,7 +76,7 @@ export interface ResultGridOverlaysProps {
   editing: boolean;
   bounds: { r0: number; r1: number; c0: number; c1: number } | null;
   columnUpdateActive: boolean;
-  aggValues: number[] | null;
+  summary: LineAggregate | null;
   aggFn: AggFn;
   onChangeAggFn: (fn: AggFn) => void;
   aggFloat: { style: CSSProperties; handleProps: HTMLAttributes<HTMLElement> };
@@ -89,7 +89,7 @@ export interface ResultGridOverlaysProps {
   onRevertAll: () => void;
   onSave: () => void;
   headTip: { x: number; y: number; comment?: string; text: string } | null;
-  cellMenu: { x: number; y: number; colName: string; value: Cell } | null;
+  cellMenu: { x: number; y: number; colName: string; c: number; value: Cell } | null;
   headerMenu: { x: number; y: number; c: number } | null;
   gutterMenu: { x: number; y: number; vi: number } | null;
   hClip: string;
@@ -101,15 +101,15 @@ export interface ResultGridOverlaysProps {
   onCopySelection: () => void;
   onPasteSelection: () => void;
   onAskAi: () => void;
-  onFilterByValue?: (columnName: string, value: Cell, op: FilterOp) => void;
+  onFilterByValue?: (columnName: string, value: Cell, op: FilterOp, columnIndex: number) => void;
   hasFilter?: boolean;
   onClearFilter?: () => void;
-  onSortColumn?: (columnName: string, dir: "asc" | "desc") => void;
+  onSortColumn?: (columnName: string, dir: "asc" | "desc", columnIndex: number) => void;
   onAddSortColumn?: (columnName: string, dir: "asc" | "desc") => void;
   onRemoveSortColumn?: (columnName: string) => void;
   onClearSort?: () => void;
-  customFilter: { column: string; op: FilterOp } | null;
-  onSetCustomFilter: (next: { column: string; op: FilterOp } | null) => void;
+  customFilter: { column: string; c: number; op: FilterOp } | null;
+  onSetCustomFilter: (next: { column: string; c: number; op: FilterOp } | null) => void;
 }
 
 export function ResultGridOverlays({
@@ -121,7 +121,7 @@ export function ResultGridOverlays({
   editing,
   bounds,
   columnUpdateActive,
-  aggValues,
+  summary,
   aggFn,
   onChangeAggFn,
   aggFloat,
@@ -157,25 +157,27 @@ export function ResultGridOverlays({
   onSetCustomFilter,
 }: ResultGridOverlaysProps) {
   const { t } = useI18n();
+  const aggregateLabel = useMemo(() => summary && formatAgg(summary.value), [summary]);
   const cellMenuFit = useViewportFit(cellMenu);
   const headerMenuFit = useViewportFit(headerMenu);
   const gutterMenuFit = useViewportFit(gutterMenu);
   const menuValShort = cellMenu ? menuValueLabel(cellMenu.value) : "";
 
-  const filterItems = (colName: string, value: Cell, keyPrefix: string) => {
+  const filterItems = (columnIndex: number, value: Cell, keyPrefix: string) => {
+    const colName = cols[columnIndex].name;
     const shown = shortFilterVal(value);
     const item = (op: FilterOp, render: string) => (
-      <div
+      <button type="button"
         key={keyPrefix + op}
         className="ctx-item mono"
         title={`${colName} ${op} ${cellText(value)}`}
         onClick={() => {
-          onFilterByValue?.(colName, value, op);
+          onFilterByValue?.(colName, value, op, columnIndex);
           onCloseMenus();
         }}
       >
         {render}
-      </div>
+      </button>
     );
     return [
       item("=", `${colName} = ${shown}`),
@@ -205,7 +207,7 @@ export function ResultGridOverlays({
         </div>
       )}
 
-      {aggValues && !editing && (
+      {summary && !editing && (
         <div className="agg-info" style={aggFloat.style}>
           <span className="agg-grip" title="拖动换位置 · 双击回到右下角" {...aggFloat.handleProps} />
           <select
@@ -220,8 +222,8 @@ export function ResultGridOverlays({
             <option value="max">{t("agg.max")}</option>
             <option value="count">{t("agg.count")}</option>
           </select>
-          <span className="agg-val">{formatAgg(aggregate(aggValues, aggFn))}</span>
-          <span className="agg-n">{t("agg.items", { count: aggValues.length })}</span>
+          <span className="agg-val">{aggregateLabel}</span>
+          <span className="agg-n">{t("agg.items", { count: summary.count })}</span>
         </div>
       )}
 
@@ -261,7 +263,7 @@ export function ResultGridOverlays({
 
       {gutterMenu && (
         <div className="ctx-menu" ref={gutterMenuFit.ref} style={gutterMenuFit.style}>
-          <div
+          <button type="button"
             className="ctx-item"
             onClick={() => {
               onAddRow();
@@ -269,8 +271,8 @@ export function ResultGridOverlays({
             }}
           >
             <Plus size={15} /> {t("edit.addRow")}
-          </div>
-          <div
+          </button>
+          <button type="button"
             className="ctx-item danger"
             onClick={() => {
               onDeleteRows(gutterMenu.vi);
@@ -278,13 +280,13 @@ export function ResultGridOverlays({
             }}
           >
             <Trash2 size={15} /> {t("edit.deleteRow")}
-          </div>
+          </button>
         </div>
       )}
 
       {cellMenu && (
         <div className="ctx-menu" ref={cellMenuFit.ref} style={cellMenuFit.style}>
-          <div
+          <button type="button"
             className="ctx-item"
             onClick={() => {
               onCopySelection();
@@ -292,9 +294,9 @@ export function ResultGridOverlays({
             }}
           >
             <Copy size={15} /> {t("action.copy")}
-          </div>
+          </button>
           {editable && (
-            <div
+            <button type="button"
               className="ctx-item"
               onClick={() => {
                 onPasteSelection();
@@ -302,9 +304,9 @@ export function ResultGridOverlays({
               }}
             >
               <ClipboardPaste size={15} /> {t("action.paste")}
-            </div>
+            </button>
           )}
-          <div
+          <button type="button"
             className="ctx-item"
             onClick={() => {
               onAskAi();
@@ -312,23 +314,23 @@ export function ResultGridOverlays({
             }}
           >
             <Sparkles size={15} /> {t("grid.askAi")}
-          </div>
+          </button>
           {onFilterByValue && (
             <>
               <div className="ctx-sep" />
-              <div className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "="); onCloseMenus(); }}>{cellMenu.colName} = {menuValShort}</div>
-              <div className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "<>"); onCloseMenus(); }}>{cellMenu.colName} ≠ {menuValShort}</div>
-              <div className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, ">"); onCloseMenus(); }}>{cellMenu.colName} &gt; {menuValShort}</div>
-              <div className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "<"); onCloseMenus(); }}>{cellMenu.colName} &lt; {menuValShort}</div>
-              <div className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "like"); onCloseMenus(); }}>{cellMenu.colName} LIKE %{menuValShort}%</div>
+              <button type="button" className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "=", cellMenu.c); onCloseMenus(); }}>{cellMenu.colName} = {menuValShort}</button>
+              <button type="button" className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "<>", cellMenu.c); onCloseMenus(); }}>{cellMenu.colName} ≠ {menuValShort}</button>
+              <button type="button" className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, ">", cellMenu.c); onCloseMenus(); }}>{cellMenu.colName} &gt; {menuValShort}</button>
+              <button type="button" className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "<", cellMenu.c); onCloseMenus(); }}>{cellMenu.colName} &lt; {menuValShort}</button>
+              <button type="button" className="ctx-item mono" onClick={() => { onFilterByValue(cellMenu.colName, cellMenu.value, "like", cellMenu.c); onCloseMenus(); }}>{cellMenu.colName} LIKE %{menuValShort}%</button>
             </>
           )}
           {hasFilter && onClearFilter && (
             <>
               <div className="ctx-sep" />
-              <div className="ctx-item" onClick={() => { onClearFilter(); onCloseMenus(); }}>
+              <button type="button" className="ctx-item" onClick={() => { onClearFilter(); onCloseMenus(); }}>
                 <X size={15} /> {t("data.clearFilter")}
-              </div>
+              </button>
             </>
           )}
         </div>
@@ -348,46 +350,46 @@ export function ResultGridOverlays({
           <div className="ctx-head mono" title={cols[headerMenu.c]?.name}>
             {cols[headerMenu.c]?.name}
           </div>
-          <div className="ctx-item" onClick={() => { onSortColumn?.(cols[headerMenu.c].name, "asc"); onCloseMenus(); }}>
+          <button type="button" className="ctx-item" onClick={() => { onSortColumn?.(cols[headerMenu.c].name, "asc", headerMenu.c); onCloseMenus(); }}>
             <ArrowUp size={15} /> {t("data.orderAsc")}
-          </div>
-          <div className="ctx-item" onClick={() => { onSortColumn?.(cols[headerMenu.c].name, "desc"); onCloseMenus(); }}>
+          </button>
+          <button type="button" className="ctx-item" onClick={() => { onSortColumn?.(cols[headerMenu.c].name, "desc", headerMenu.c); onCloseMenus(); }}>
             <ArrowDown size={15} /> {t("data.orderDesc")}
-          </div>
+          </button>
           {onAddSortColumn && (
             <>
               <div className="ctx-sep" />
-              <div className="ctx-item" onClick={() => { onAddSortColumn(cols[headerMenu.c].name, "asc"); onCloseMenus(); }}>
+              <button type="button" className="ctx-item" onClick={() => { onAddSortColumn(cols[headerMenu.c].name, "asc"); onCloseMenus(); }}>
                 <ArrowUp size={15} /> {t("data.addOrderAsc")}
-              </div>
-              <div className="ctx-item" onClick={() => { onAddSortColumn(cols[headerMenu.c].name, "desc"); onCloseMenus(); }}>
+              </button>
+              <button type="button" className="ctx-item" onClick={() => { onAddSortColumn(cols[headerMenu.c].name, "desc"); onCloseMenus(); }}>
                 <ArrowDown size={15} /> {t("data.addOrderDesc")}
-              </div>
+              </button>
             </>
           )}
           {(onRemoveSortColumn || onClearSort) && <div className="ctx-sep" />}
           {onRemoveSortColumn && sorts.some((item) => item.column === cols[headerMenu.c].name) && (
-            <div className="ctx-item" onClick={() => { onRemoveSortColumn(cols[headerMenu.c].name); onCloseMenus(); }}>
+            <button type="button" className="ctx-item" onClick={() => { onRemoveSortColumn(cols[headerMenu.c].name); onCloseMenus(); }}>
               <Minus size={15} /> {t("data.removeColumnSort")}
-            </div>
+            </button>
           )}
           {onClearSort && (
-            <div className="ctx-item" onClick={() => { onClearSort(); onCloseMenus(); }}>
+            <button type="button" className="ctx-item" onClick={() => { onClearSort(); onCloseMenus(); }}>
               <X size={15} /> {onAddSortColumn ? t("data.clearAllSort") : t("data.orderNone")}
-            </div>
+            </button>
           )}
           {onFilterByValue && active && (
             <>
               <div className="ctx-sep" />
               <div className="ctx-group">{t("grid.cellValueGroup")}</div>
-              {filterItems(cols[headerMenu.c].name, valueAt(active.r, headerMenu.c), "cell-")}
+              {filterItems(headerMenu.c, valueAt(active.r, headerMenu.c), "cell-")}
             </>
           )}
           {onFilterByValue && hClip && (
             <>
               <div className="ctx-sep" />
               <div className="ctx-group">{t("grid.clipboardGroup")}</div>
-              {filterItems(cols[headerMenu.c].name, coerceFilterValue(hClip, numericCols[headerMenu.c]), "clip-")}
+              {filterItems(headerMenu.c, coerceFilterValue(hClip, numericCols[headerMenu.c]), "clip-")}
             </>
           )}
           {onFilterByValue && (
@@ -395,25 +397,25 @@ export function ResultGridOverlays({
               <div className="ctx-sep" />
               <div className="ctx-group">{t("grid.customGroup")}</div>
               {(["=", "<>", ">", "<", "like"] as FilterOp[]).map((op) => (
-                <div
+                <button type="button"
                   key={`custom-${op}`}
                   className="ctx-item mono"
                   onClick={() => {
-                    onSetCustomFilter({ column: cols[headerMenu.c].name, op });
+                    onSetCustomFilter({ column: cols[headerMenu.c].name, c: headerMenu.c, op });
                     onCloseMenus();
                   }}
                 >
                   {cols[headerMenu.c].name} {op === "like" ? "LIKE" : op} …
-                </div>
+                </button>
               ))}
             </>
           )}
           {onFilterByValue && hasFilter && onClearFilter && (
             <>
               <div className="ctx-sep" />
-              <div className="ctx-item" onClick={() => { onClearFilter(); onCloseMenus(); }}>
+              <button type="button" className="ctx-item" onClick={() => { onClearFilter(); onCloseMenus(); }}>
                 <X size={15} /> {t("data.clearFilter")}
-              </div>
+              </button>
             </>
           )}
         </div>
@@ -426,7 +428,7 @@ export function ResultGridOverlays({
           op={customFilter.op}
           onClose={() => onSetCustomFilter(null)}
           onApply={(raw) => {
-            const column = cols.findIndex((c) => c.name === customFilter.column);
+            const column = customFilter.c;
             const number = Number(raw);
             const value =
               customFilter.op !== "like" &&
@@ -436,7 +438,7 @@ export function ResultGridOverlays({
               (!Number.isInteger(number) || Number.isSafeInteger(number))
                 ? number
                 : raw;
-            onFilterByValue?.(customFilter.column, value, customFilter.op);
+            onFilterByValue?.(customFilter.column, value, customFilter.op, column);
             onSetCustomFilter(null);
           }}
         />

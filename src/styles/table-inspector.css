@@ -1,0 +1,179 @@
+/* ---- table inspector: compact header + horizontal tabs, max content ---- */
+/* 表检查器的顶栏:标题 + 分区标签 + 行数大小 + 操作,一行。 */
+.ti-bar {
+  height: 48px;
+  flex: 0 0 48px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+  min-width: 0;
+}
+.ti-bar .table-title-icon { width: 28px; height: 28px; flex: 0 0 28px; border-radius: var(--radius-sm); }
+.ti-bar-title {
+  flex: 0 1 auto;
+  min-width: 64px;
+  display: grid;
+  gap: 2px;
+  white-space: nowrap;
+}
+.ti-bar-title strong,
+.ti-bar-title .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ti-bar-title strong { font-size: 15px; line-height: 1.2; font-weight: 640; }
+.ti-bar-title .muted { font-size: var(--size-meta); line-height: 1.2; }
+.ti-bar-tabs {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-left: 8px;
+  border-left: 1px solid var(--divider);
+}
+/* 库和表使用相同的分区控件。只改变颜色,切换时按钮宽度不变。 */
+:is(.ti-bar-tabs, .ti-tabs) button {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-2);
+  font: 550 var(--size-ui) var(--sans);
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+}
+:is(.ti-bar-tabs, .ti-tabs) button:hover { background: var(--surface-2); color: var(--text); }
+:is(.ti-bar-tabs, .ti-tabs) button.on { background: var(--accent-soft); color: var(--accent); }
+:is(.ti-bar-tabs, .ti-tabs) button b {
+  color: var(--text-3);
+  font-size: var(--size-meta);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ti-bar-stats {
+  flex: 0 0 auto;
+  color: var(--text-3);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  cursor: help;
+}
+.ti-bar-stats i { font-style: normal; margin: 0 5px; opacity: 0.6; }
+.ti-bar .btn.sm, .ti-bar .icon-btn { flex: 0 0 auto; }
+/* 窄的时候按顺序让位:先把分区标签的字收成图标(鼠标停上去有名字),
+   再收 AI 的字,最后才藏行数/大小(提示和「属性」里都还有)。表名始终在。 */
+.ti-bar { container-type: inline-size; }
+@container (max-width: 860px) {
+  .ti-bar-tabs button > span { display: none; }
+}
+@container (max-width: 700px) {
+  .ti-bar-ai-label { display: none; }
+}
+@container (max-width: 660px) {
+  .ti-bar-stats { display: none; }
+}
+
+.database-browser { container: browser / inline-size; }
+.ti-header {
+  min-height: 48px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 14px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+}
+.ti-header .table-title-icon { flex: 0 0 28px; height: 28px; border-radius: var(--radius-sm); }
+.ti-title { display: grid; min-width: 0; line-height: 1.25; gap: 2px; }
+.ti-title strong, .ti-title .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ti-title strong { font-size: 15px; font-weight: 640; }
+.ti-title .muted { font-size: var(--size-meta); font-variant-numeric: tabular-nums; }
+.object-refresh-error {
+  flex: none;
+  max-height: 30%;
+  overflow: auto;
+  padding: 7px 10px;
+  font-size: var(--size-ui);
+  background: var(--popover);
+  color: var(--red);
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--divider);
+}
+.ti-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow: hidden;
+}
+.ti-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: 7px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 15px;
+  white-space: nowrap;
+}
+.ti-chip b {
+  color: var(--text-3);
+  font-weight: 600;
+  font-size: 12.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.ti-tabs {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 39px;
+  gap: 2px;
+  padding: 4px 10px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--divider);
+}
+.ti-filter {
+  display: flex;
+  flex: 0 1 250px;
+  align-items: center;
+  margin-left: auto;
+  min-width: 96px;
+  height: 28px;
+  gap: 6px;
+  padding: 0 8px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  background: var(--surface-2);
+}
+.ti-filter > svg { flex: none; }
+.ti-filter input {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+  user-select: text;
+}
+.ti-filter:focus-within { border-color: var(--accent); background: var(--canvas); }
+@container browser (max-width: 720px) {
+  .ti-tabs button > span { display: none; }
+}
+@container browser (max-width: 480px) {
+  .ti-tabs button b { display: none; }
+  .ti-tabs { flex-wrap: wrap; }
+}
+.object-content {
+  flex: 1;
+}

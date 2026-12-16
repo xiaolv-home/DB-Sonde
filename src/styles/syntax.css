@@ -140,7 +140,8 @@ body,
 
 body {
   font-family: var(--sans);
-  font-size: 16px;
+  font-size: var(--size-ui);
+  line-height: 1.45;
   color: var(--text);
   background: var(--bg);
   /* 暗色下刻意不用 antialiased:macOS 上它会关掉次像素渲染把字变细,

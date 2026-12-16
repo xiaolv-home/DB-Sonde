@@ -6,7 +6,7 @@ import { useApp } from "../../store/appStore";
 import { applySyntaxTheme, isSyntaxTheme } from "../../store/syntaxThemes";
 import { applyTheme, isTheme } from "../../store/themes";
 import { installAppEditKeys } from "../../components/editorKit";
-import CanvasOverlay from "./CanvasEditor";
+import CanvasOverlay from "./CanvasOverlay";
 
 function Toast() {
   const toast = useApp((s) => s.toast);

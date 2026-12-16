@@ -47,12 +47,12 @@ export interface FieldValuesPort {
 }
 
 const SHELF_HINT: Partial<Record<ShelfId, string>> = {
-  rows: "拖维度到这里,按它分行",
-  columns: "放进来就成了交叉表",
-  dimensions: "拖一个维度到这里",
-  series: "按它拆成多条线 / 多组柱",
-  measures: "拖数值到这里",
-  conditions: "拖字段到这里,只看符合条件的数据",
+  rows: "添加行维度",
+  columns: "添加列维度生成交叉表",
+  dimensions: "添加维度",
+  series: "添加分组字段",
+  measures: "添加数值",
+  conditions: "添加筛选条件",
 };
 
 export default function Shelf({ widget, shelf, dataset, onChange, values }: {
@@ -65,6 +65,7 @@ export default function Shelf({ widget, shelf, dataset, onChange, values }: {
   const items = shelfItems(widget, shelf);
   const limit = shelfLimit(widget.type, shelf);
   const [over, setOver] = useState<number | null>(null);
+  const axisFull = (shelf === "rows" || shelf === "columns") && items.length >= limit;
   const listRef = useRef<HTMLDivElement>(null);
   const [menu, setMenu] = useState<{ index: number; anchor: HTMLElement } | null>(null);
 
@@ -93,6 +94,7 @@ export default function Shelf({ widget, shelf, dataset, onChange, values }: {
     setOver(null);
     endFieldDrag();
     if (!payload || !accepts(payload)) return;
+    if (axisFull && !items.includes(payload.name)) return;
     let next = widget;
     // 从别的区(或本区)拖来:先从原处拿走
     if (payload.from && payload.from.shelf !== "conditions") {
@@ -136,14 +138,13 @@ export default function Shelf({ widget, shelf, dataset, onChange, values }: {
       <div className="st-shelf-head">
         <span>{shelfTitle(widget.type, shelf)}</span>
         {limit > 1 && items.length > 0 && shelf !== "conditions" && <small>{items.length}{full ? " · 已满" : ""}</small>}
-        <AddFieldButton widget={widget} shelf={shelf} dataset={dataset} onAdd={(name) => {
+        {!axisFull && <AddFieldButton widget={widget} shelf={shelf} dataset={dataset} onAdd={(name) => {
           const next = addToShelf(widget, shelf, name, dataset);
           onChange(next);
           openNewCondition(next);
-        }} />
+        }} />}
       </div>
       <div className="st-shelf-list" ref={listRef}>
-        {items.length === 0 && <div className="st-shelf-empty">{SHELF_HINT[shelf]}</div>}
         {items.map((name, index) => {
           const field = dataset?.fields.find((f) => f.name === name);
           const cond = shelf === "conditions" ? conditions[index] : undefined;
@@ -187,9 +188,10 @@ function AddFieldButton({ widget, shelf, dataset, onAdd }: { widget: DashboardWi
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const [q, setQ] = useState("");
   if (!dataset) return null;
+  const empty = !shelfItems(widget, shelf).length;
   const used = new Set(shelf === "conditions" ? [] : shelfItems(widget, shelf));
   const term = q.trim().toLowerCase();
-  const fields = dataset.fields.filter((f) => !f.hidden && !used.has(f.name)
+  const fields = !anchor ? [] : dataset.fields.filter((f) => !f.hidden && !used.has(f.name)
     && (shelf === "measures" || shelf === "conditions" || f.role === "dimension")
     && (!term || f.name.toLowerCase().includes(term) || (f.label ?? "").toLowerCase().includes(term)));
   const dims = fields.filter((f) => f.role === "dimension");
@@ -201,11 +203,13 @@ function AddFieldButton({ widget, shelf, dataset, onAdd }: { widget: DashboardWi
   return (
     <>
       <button type="button" className={`st-shelf-add ${anchor ? "on" : ""}`} aria-label={`添加到${shelfTitle(widget.type, shelf)}`}
-        onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}><Plus size={13} /></button>
+        onClick={(e) => setAnchor(anchor ? null : e.currentTarget)}>
+        {empty && <span>{SHELF_HINT[shelf]}</span>}<Plus size={14} />
+      </button>
       {anchor && (
         <Pop anchor={anchor} width={240} onClose={() => { setAnchor(null); setQ(""); }}>
           <label className="st-search"><input autoFocus value={q} placeholder="搜字段" onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => { if (e.key === "Enter" && fields[0]) { onAdd(fields[0].name); setAnchor(null); setQ(""); } }} /></label>
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing && fields[0]) { onAdd(fields[0].name); setAnchor(null); setQ(""); } }} /></label>
           <div className="st-menu-scroll">
             {shelf === "measures" || shelf === "conditions" ? <>
               {measures.length > 0 && <div className="st-menu-group">数值</div>}

@@ -32,17 +32,29 @@ fn qualified_table(kind: DbKind, request: &UpdateCellRequest) -> String {
     }
 }
 
-async fn validate(pool: &DbPool, request: &UpdateCellRequest) -> AppResult<()> {
-    let tables = introspect::list_tables(pool, &request.database, &request.schema).await?;
-    if !tables
-        .iter()
-        .any(|table| table.name == request.table && table.kind == "table")
-    {
-        return Err(AppError::msg("The edit target is not a base table."));
+/// Resolve metadata once per distinct target within this batch only.
+async fn validate_batch(pool: &DbPool, requests: &[UpdateCellRequest]) -> AppResult<()> {
+    let mut targets = std::collections::HashMap::new();
+    for request in requests {
+        let target = (&request.database, &request.schema, &request.table);
+        if let std::collections::hash_map::Entry::Vacant(slot) = targets.entry(target) {
+            let tables = introspect::list_tables_filtered(
+                pool, &request.database, &request.schema, Some(&request.table),
+            ).await?;
+            if !tables.iter().any(|table| table.name == request.table && table.kind == "table") {
+                return Err(AppError::msg("The edit target is not a base table."));
+            }
+            let columns = introspect::list_columns(
+                pool, &request.database, &request.schema, &request.table,
+            ).await?;
+            slot.insert(columns);
+        }
+        validate_columns(&targets[&target], request)?;
     }
+    Ok(())
+}
 
-    let columns =
-        introspect::list_columns(pool, &request.database, &request.schema, &request.table).await?;
+fn validate_columns(columns: &[crate::models::ColumnInfo], request: &UpdateCellRequest) -> AppResult<()> {
     if !columns.iter().any(|column| column.name == request.column) {
         return Err(AppError::msg("The edited column no longer exists."));
     }
@@ -308,9 +320,7 @@ pub(crate) fn hit_error(affected: u64) -> AppError {
 /// back (the transaction is dropped without commit). Oracle applies each edit on
 /// its session connection.
 pub async fn apply_edits(pool: &DbPool, requests: &[UpdateCellRequest]) -> AppResult<u64> {
-    for request in requests {
-        validate(pool, request).await?;
-    }
+    validate_batch(pool, requests).await?;
     match pool {
         DbPool::MySql(p) => {
             let args = if p.caps.prepared_writes { MySqlArgs::Bind } else { MySqlArgs::Inline };
@@ -372,9 +382,7 @@ pub async fn apply_edits_on_tx(
     tx: &mut SessionTx,
     requests: &[UpdateCellRequest],
 ) -> AppResult<u64> {
-    for request in requests {
-        validate(pool, request).await?;
-    }
+    validate_batch(pool, requests).await?;
     // Nested sqlx transactions use savepoints. Drop rolls back this batch even
     // on cancellation; the user's earlier work remains in the parent session.
     use sqlx::Acquire;

@@ -104,7 +104,9 @@ try {
      函数名和局部变量都被改短了。所以"运行时代码里有没有某段逻辑"这类断言要直接
      读源文件 —— 借 HTML 搜源码标识符只是压缩之前能凑合用。
      搜 CSS 类名、全局名、数据里的文字那些照旧搜 HTML:它们压缩后还在。 */
-  const runtimeSource = readFileSync(resolve('src/features/dashboard/export/standalone.runtime.js'), 'utf8');
+  const tableRuntime = readFileSync(resolve('src/features/dashboard/export/table.runtime.js'), 'utf8');
+  assert(html.includes('__DASH_TABLE__=') || html.includes('__DASH_TABLE__ ='), '离线明细表模块必须先打进页面');
+  const runtimeSource = tableRuntime + '\n' + readFileSync(resolve('src/features/dashboard/export/standalone.runtime.js'), 'utf8');
   /* ── tooltip 转义:导出页和看板必须同一份 ──────────────────────────────
      转义实现本身有真渲染测试(test-chart-quality 里拿真 option 上的 formatter
      跑出字符串来比)。这儿要防的是**两边走散** —— 看板转了、导出页没转,
@@ -189,11 +191,11 @@ try {
   assert(/__DASH_XLSX__/.test(html), '导出 Excel 的实现要打进页面');
   assert(/导出 Excel/.test(html), '表格上要有导出按钮');
 
-  /* 明细表:点表头排序 + 列分组之间要有分界线。透视表里一组列紧挨着下一组,
-     不画线看不出哪儿到头,扫一眼分不清这个「总GMV」是哪天的。 */
+  // 保留分组和排序，不再为每组额外画一道深色竖线。
   assert(/th\.sortable/.test(html), '导出的表格要能点表头排序');
   assert(/sortmark/.test(html), '排序方向要有标记');
-  assert(/group-start/.test(html), '列分组之间要有分界线');
+  assert(/grouphead/.test(html) && !/group-start/.test(html), '分组表头应使用普通网格线');
+  assert(/__DASH_TABLE_LAYOUT__/.test(html) && /freeze-header/.test(html), '离线表格须共用行列尺寸和整组表头冻结');
 
   // ── 按需构建的 ECharts:清单不能落下运行时用到的东西 ──────────────────────
   {

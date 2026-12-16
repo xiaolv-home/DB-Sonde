@@ -6,6 +6,23 @@ use super::{
 };
 use std::time::Duration;
 
+const MAX_RESPONSE_BYTES: usize = 64 * 1024 * 1024;
+
+async fn read_response(mut response: reqwest::Response, limit: usize) -> AppResult<String> {
+    let too_large = || AppError::msg("ClickHouse 响应超过大小上限，请缩小查询范围或分批读取。");
+    if response.content_length().is_some_and(|size| size > limit as u64) {
+        return Err(too_large());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|error| AppError::msg(error.to_string()))? {
+        if chunk.len() > limit - bytes.len() {
+            return Err(too_large());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8(bytes).unwrap_or_else(|error| String::from_utf8_lossy(error.as_bytes()).into_owned()))
+}
+
 pub struct QueryOptions {
     pub query_id: String,
     pub timeout: Duration,
@@ -83,10 +100,7 @@ impl ClickHouseHandle {
                 "ClickHouse 地址发生重定向，已停止请求以保护密码。请填写数据库的最终地址。",
             ));
         }
-        let text = response
-            .text()
-            .await
-            .map_err(|e| AppError::msg(e.to_string()))?;
+        let text = read_response(response, MAX_RESPONSE_BYTES).await?;
         if !status.is_success() {
             return Err(AppError::msg(format!(
                 "ClickHouse {}: {}",
@@ -120,6 +134,7 @@ impl ClickHouseHandle {
         // explicitly when the caller's deadline expires (ClickHouse keeps disconnected work alive).
         let params = [
             ("query_id", options.query_id.clone()),
+            ("default_format", "JSON".into()),
             (
                 "max_execution_time",
                 options.timeout.as_secs().max(1).to_string(),

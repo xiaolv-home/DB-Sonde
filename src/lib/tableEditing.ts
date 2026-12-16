@@ -1,3 +1,4 @@
+import { rowAt, type GridData } from "./rowPages";
 import { splitSqlStatements } from "./sql";
 import type {
   Cell,
@@ -123,7 +124,7 @@ export function rowKeyOf(columns: ColumnInfo[]): RowKey {
 }
 
 /** 按 rowKeyOf 从结果的一行里取出定位用的值。 */
-function rowKeyValues(columns: ColumnInfo[], result: QueryResult, cells: Cell[]): Record<string, Cell> {
+function rowKeyValues(columns: ColumnInfo[], result: GridData, cells: Cell[]): Record<string, Cell> {
   const key = rowKeyOf(columns);
   if (!key.columns.length) throw new Error("这张表没有能用来定位一行的列");
   const values: Record<string, Cell> = {};
@@ -141,13 +142,13 @@ export function buildCellRequest(
   schema: string,
   table: string,
   columns: ColumnInfo[],
-  result: QueryResult,
+  result: GridData,
   row: number,
   column: number,
   newValue: Cell,
 ): UpdateCellRequest {
   const columnName = result.columns[column]?.name;
-  const cells = result.rows[row];
+  const cells = rowAt(result.rows, row);
   if (!columnName || !cells) throw new Error("The selected cell is no longer available");
 
   const primaryKey = rowKeyValues(columns, result, cells);

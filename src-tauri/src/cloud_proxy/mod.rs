@@ -1,6 +1,5 @@
-//! Model HTTP for the desktop app. The cloud API key is read from the vault and
-//! attached here, and only to that saved origin. Local and built-in models are
-//! proxied too, without the cloud key, so the webview does not open loopback ports.
+//! Model HTTP for the desktop app. Each model key is read from the vault and
+//! used only for its saved endpoint. The webview does not open model sockets.
 //! Responses are scrubbed so a reflected key cannot cross IPC back to the webview.
 
 use crate::{

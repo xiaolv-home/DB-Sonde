@@ -15,7 +15,7 @@ export const isAiProvider = (value: unknown): value is AiProvider =>
 
 /** Accept legacy partial records, but never silently overwrite malformed or future fields. */
 export function isSavedAiConfig(value: unknown): value is SavedAiConfig {
-  if (!record(value) || !only(value, ["v", "provider", "builtin", "local", "cloud", "thinkingEnabled", "includeSampleRows", "designVision", "agentRoles"])) return false;
+  if (!record(value) || !only(value, ["v", "provider", "builtin", "local", "cloud", "thinkingEnabled", "includeSampleRows", "designVision", "agentRoles", "instructions"])) return false;
   if (value.v !== undefined && value.v !== 1 && value.v !== AI_CONFIG_VERSION) return false;
   if (value.provider !== undefined && !isAiProvider(value.provider)) return false;
   for (const flag of ["thinkingEnabled", "includeSampleRows"]) {
@@ -24,12 +24,15 @@ export function isSavedAiConfig(value: unknown): value is SavedAiConfig {
   for (const key of ["builtin", "local", "cloud"]) {
     const endpoint = value[key];
     if (endpoint === undefined) continue;
-    const keys = key === "builtin" ? ["baseUrl", "model", "ready"] : key === "cloud" ? ["baseUrl", "model", "apiKey", "hasKey"] : ["baseUrl", "model"];
+    const keys = key === "builtin" ? ["baseUrl", "model", "ready"] : ["baseUrl", "model", "apiKey", "hasKey"];
     if (!record(endpoint) || !only(endpoint, keys)) return false;
     for (const [name, field] of Object.entries(endpoint)) {
       if (field !== undefined && typeof field !== (name === "ready" || name === "hasKey" ? "boolean" : "string")) return false;
     }
   }
+  if (value.instructions !== undefined &&
+      (!record(value.instructions) || !only(value.instructions, ["chat", "inline", "analysis"]) ||
+        !Object.values(value.instructions).every(text => typeof text === "string"))) return false;
   if (value.designVision !== undefined) {
     const vision = value.designVision;
     if (!record(vision) || !only(vision, ["enabled", "provider", "model"]) || typeof vision.enabled !== "boolean" || !isAiProvider(vision.provider) || typeof vision.model !== "string") return false;
@@ -69,6 +72,7 @@ export function restoreAiConfig(saved: SavedAiConfig): AiConfig {
     cloud: { ...defaults.cloud, ...saved.cloud },
     thinkingEnabled: saved.thinkingEnabled ?? defaults.thinkingEnabled,
     includeSampleRows: saved.includeSampleRows ?? defaults.includeSampleRows,
+    ...(saved.instructions ? { instructions: { ...saved.instructions } } : {}),
     ...(saved.agentRoles ? { agentRoles: { ...saved.agentRoles } } : {}),
     ...(saved.designVision ? { designVision: { ...saved.designVision } } : {}),
   };

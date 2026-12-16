@@ -135,8 +135,13 @@ pub async fn connect(cfg: &ConnectionConfig, password: Option<&str>) -> AppResul
 
 /// Run a query and accumulate rows across prefetch batches, up to `cap`.
 async fn query_all(handle: &Handle, sql: &str, cap: usize) -> AppResult<(OraResult, bool)> {
-    let mut result = handle.query(sql, &[]).await.map_err(oe)?;
+    let result = handle.query(sql, &[]).await.map_err(oe)?;
+    collect_rows(handle, result, cap).await
+}
+
+async fn collect_rows(handle: &Handle, mut result: OraResult, cap: usize) -> AppResult<(OraResult, bool)> {
     let columns = result.columns.clone();
+    let cursor_id = result.cursor_id;
     let mut rows = std::mem::take(&mut result.rows);
     let mut truncated = false;
     while result.has_more_rows {
@@ -144,7 +149,6 @@ async fn query_all(handle: &Handle, sql: &str, cap: usize) -> AppResult<(OraResu
             truncated = true;
             break;
         }
-        let cursor_id = result.cursor_id;
         result = handle.fetch_more(cursor_id, &columns, 1000).await.map_err(oe)?;
         rows.append(&mut result.rows);
     }
@@ -157,52 +161,70 @@ async fn query_all(handle: &Handle, sql: &str, cap: usize) -> AppResult<(OraResu
     Ok((result, truncated))
 }
 
+async fn oracle_result(
+    handle: &Handle,
+    result: OraResult,
+    truncated: bool,
+    started: Instant,
+) -> AppResult<QueryResult> {
+    let columns: Vec<ColumnMeta> = result.columns.iter().map(|c| ColumnMeta {
+        name: c.name.clone(),
+        type_name: format!("{:?}", c.oracle_type),
+    }).collect();
+    let mut rows = Vec::with_capacity(result.rows.len());
+    for row in &result.rows {
+        let mut cells = Vec::with_capacity(columns.len());
+        for i in 0..columns.len() {
+            cells.push(match row.get(i) {
+                Some(Value::Lob(lob)) => lob_to_json(handle, lob, Some(LOB_PREVIEW)).await?,
+                Some(v) => cell_to_json(v),
+                None => Json::Null,
+            });
+        }
+        rows.push(cells);
+    }
+    Ok(QueryResult {
+        columns,
+        rows,
+        truncated,
+        elapsed_ms: started.elapsed().as_millis(),
+        ..Default::default()
+    })
+}
+
 pub async fn run_query(handle: &Handle, sql: &str, cap: usize) -> AppResult<QueryResult> {
     let started = Instant::now();
-    if crate::db::returns_rows(sql) {
+    let statement = oracle_rs::Statement::new(sql);
+    if statement.is_query() {
         let (result, truncated) = query_all(handle, sql, cap).await?;
-        let columns: Vec<ColumnMeta> = result
-            .columns
-            .iter()
-            .map(|c| ColumnMeta {
-                name: c.name.clone(),
-                type_name: format!("{:?}", c.oracle_type),
-            })
-            .collect();
-        let ncols = result.columns.len();
-        let mut rows: Vec<Vec<Json>> = Vec::with_capacity(result.rows.len());
-        for row in &result.rows {
-            let mut cells = Vec::with_capacity(ncols);
-            for i in 0..ncols {
-                cells.push(match row.get(i) {
-                    // CLOB / BLOB 在结果里只是个「指针」,要再去服务器把内容读回来
-                    Some(Value::Lob(lob)) => lob_to_json(handle, lob, Some(LOB_PREVIEW)).await?,
-                    Some(v) => cell_to_json(v),
-                    None => Json::Null,
-                });
-            }
-            rows.push(cells);
+        return oracle_result(handle, result, truncated, started).await;
+    }
+
+    let affected = if statement.is_plsql() {
+        let result = handle.execute_plsql(sql, &[]).await.map_err(oe)?;
+        let mut sets = Vec::new();
+        for implicit in result.implicit_results.iter() {
+            let mut first = handle.fetch_implicit_result(implicit).await.map_err(oe)?;
+            first.cursor_id = implicit.cursor_id;
+            let (result, truncated) = collect_rows(handle, first, cap).await?;
+            sets.push(oracle_result(handle, result, truncated, started).await?);
         }
-        Ok(QueryResult {
-        additional_results: None,
-            columns,
-            rows,
-            rows_affected: None,
-            truncated,
-            elapsed_ms: started.elapsed().as_millis(),
-            message: None,
-        })
+        handle.commit().await.map_err(oe)?;
+        if !sets.is_empty() {
+            return Ok(crate::db::routines::combine(sets));
+        }
+        result.rows_affected
     } else {
         let result = handle.execute(sql, &[]).await.map_err(oe)?;
         handle.commit().await.map_err(oe)?;
-        Ok(QueryResult {
-        additional_results: None,
-            rows_affected: Some(result.rows_affected),
-            message: Some(format!("{} row(s) affected", result.rows_affected)),
-            elapsed_ms: started.elapsed().as_millis(),
-            ..Default::default()
-        })
-    }
+        result.rows_affected
+    };
+    Ok(QueryResult {
+        rows_affected: Some(affected),
+        message: Some(format!("{affected} row(s) affected")),
+        elapsed_ms: started.elapsed().as_millis(),
+        ..Default::default()
+    })
 }
 
 pub async fn list_schemas(handle: &Handle) -> AppResult<Vec<String>> {
@@ -217,9 +239,9 @@ async fn string_rows(handle: &Handle, sql: &str) -> AppResult<Vec<Vec<Option<Str
     Ok(result.rows.iter().map(|r| (0..n).map(|i| cell_str(r, i)).collect()).collect())
 }
 
-pub async fn list_tables(handle: &Handle, owner: &str) -> AppResult<Vec<TableInfo>> {
-    let mut out: Vec<TableInfo> = string_rows(handle, &meta::tables_sql(owner)).await?.iter().filter_map(|r| meta::table_from(r)).collect();
-    out.extend(string_rows(handle, &meta::views_sql(owner)).await?.iter().filter_map(|r| meta::view_from(r)));
+pub async fn list_tables(handle: &Handle, owner: &str, table: Option<&str>) -> AppResult<Vec<TableInfo>> {
+    let mut out: Vec<TableInfo> = string_rows(handle, &meta::tables_sql(owner, table)).await?.iter().filter_map(|r| meta::table_from(r)).collect();
+    out.extend(string_rows(handle, &meta::views_sql(owner, table)).await?.iter().filter_map(|r| meta::view_from(r)));
     Ok(out)
 }
 

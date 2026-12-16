@@ -2,7 +2,7 @@ import { useSubmitOnEnter } from "../../hooks/useSubmitOnEnter";
 import { previewImages } from "./designLoop";
 import { useEffect, useRef, useState } from "react";
 import { ANALYSIS_ROLES, PROVIDER_LABELS } from "./model/analysisModels";
-import { BarChart3, ArrowUpRight, Check, CircleAlert, FileCheck2, LayoutDashboard, Loader2, Sparkles, Table2, X } from "lucide-react";
+import { BarChart3, ArrowUpRight, Check, CircleAlert, FileCheck2, LayoutDashboard, Loader2, Table2, X } from "lucide-react";
 import { useApp } from "../../store/appStore";
 import type { AgentState } from "./state";
 import type { AnalysisDraft } from "./analysisStore";
@@ -44,16 +44,9 @@ export default function AnalysisResults({ state, running, stopping, draft, onFol
   const datasetCount = Object.values(state?.datasets ?? {}).reduce((n, d) => n + d.rowCount, 0);
   return <main ref={resultRef} className="an-result" aria-label="分析结果">
     {!state && !running ? <div className="an-welcome">
-      <span className="an-eyebrow">从问题出发 · 用数据回答</span>
-      <div className="an-welcome-mark"><BarChart3 size={34} strokeWidth={1.5} /></div>
-      <h2>下一次发现，从这里开始</h2>
-      <p>直接说出你关心的业务问题，<br />AI 会选择数据、比较变化，并解释它的判断。</p>
-      <div className="an-preview-flow">
-        <div><span>01</span><FileCheck2 size={20}/><b>核对数据</b><p>检查完整性与统计口径</p></div>
-        <div><span>02</span><Sparkles size={20}/><b>发现线索</b><p>趋势、对比与分组表现</p></div>
-        <div><span>03</span><LayoutDashboard size={20}/><b>形成看板</b><p>把本次发现留作参考</p></div>
-      </div>
-      <div className="an-welcome-note"><Check size={13}/> 采用的指标、范围和假设都会公开展示</div>
+      <div className="an-welcome-mark"><BarChart3 size={23} strokeWidth={1.6} /></div>
+      <h2>开始分析</h2>
+      <p>在左侧输入问题，或手动配置数据范围。</p>
     </div> : <div className="an-result-content">
       <div className="an-result-heading"><div><span className="an-eyebrow">分析结果</span><h2>{status}</h2></div><span className={`an-run-badge ${state?.status ?? "running"}`}>{running ? <Loader2 size={13} className="spin"/> : state?.status === "done" ? <Check size={13}/> : <CircleAlert size={13}/>} {state ? new Date(state.createdAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "准备中"}</span></div>
       {state?.userRequest && <p className="an-asked">{state.userRequest}</p>}

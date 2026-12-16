@@ -20,8 +20,8 @@ export async function executeQueryScript(statements: readonly string[], port: Qu
     } catch (error) {
       executions[index] = { sql: statements[index], error: String(error) };
     }
-    // A late response belongs only to the run that issued it, never a replacement tab/run.
-    if (!port.isCurrent()) return;
+    // A response from an earlier connection must not become editable in its replacement.
+    if (!port.isCurrent() || !port.canContinue()) return;
     port.settled(index, [...executions]);
     if (executions[index].error) return;
   }

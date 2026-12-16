@@ -1,10 +1,11 @@
 import { useDismissTransition } from "../../hooks/useDismissTransition";
-import { useCloudSettingsDraft } from "./useCloudSettingsDraft";
+import { useCloudSettingsDraft, useEndpointSettingsDraft } from "./useCloudSettingsDraft";
 import { useEffect, useRef, useState } from "react";
 import { Loader2, Play, Square, CircleCheck, Download, RefreshCw } from "lucide-react";
 import { inTauri } from "../../lib/mockBackend";
 import { useAi, type AiProvider } from "./aiStore";
 import { routingSummary } from "../agent/model/modelRouting";
+import AiInstructionEditor from "./AiInstructionEditor";
 import { useAiStrings } from "./strings";
 import { useModelDiscovery } from "./useModelDiscovery";
 import {
@@ -170,10 +171,13 @@ export default function AiSettings() {
   const close = useAi((s) => s.closeSettings);
   const configError = useAi((s) => s.configError);
   const cloudDraft = useCloudSettingsDraft();
+  const localDraft = useEndpointSettingsDraft("local");
+  const activeDraft = config.provider === "local" ? localDraft : config.provider === "cloud" ? cloudDraft : null;
   const { ref, closing, dismiss } = useDismissTransition(close);
-  const requestClose = () => { void cloudDraft.save().then(ok => { if (ok) dismiss(); }); };
+  const saveActive = () => activeDraft?.save() ?? Promise.resolve(true);
+  const requestClose = () => { void saveActive().then(ok => { if (ok) dismiss(); }); };
 
-  const discovery = useModelDiscovery(config.provider === "local" ? { provider: "local", baseUrl: config.local.baseUrl } : null);
+  const discovery = useModelDiscovery(config.provider === "local" ? { provider: "local", baseUrl: localDraft.url.trim(), apiKey: inTauri ? undefined : localDraft.key.trim() || config.local.apiKey } : null);
   const detectMsg = discovery.error ?? (discovery.loaded
     ? discovery.models.length ? `端点可达 · 发现 ${discovery.models.length} 个模型，点击选用` : "服务没有返回模型清单，可以直接填写模型名称。"
     : null);
@@ -199,7 +203,7 @@ export default function AiSettings() {
                 <button
                   key={p.id}
                   className={config.provider === p.id ? "on" : ""}
-                  onClick={() => setProvider(p.id)}
+                  onClick={() => { if (config.provider !== p.id) void saveActive().then(ok => { if (ok) void setProvider(p.id); }); }}
                 >
                   {p.label}
                 </button>
@@ -216,10 +220,19 @@ export default function AiSettings() {
                 <label>{t("baseUrl")}</label>
                 <input
                   className="input"
-                  value={config.local.baseUrl}
+                  value={localDraft.url}
                   spellCheck={false}
-                  onChange={(e) => updateLocal({ baseUrl: e.target.value })}
+                  onChange={(e) => localDraft.setUrl(e.target.value)}
                 />
+              </div>
+              <div className="form-row">
+                <label htmlFor="local-ai-key">{t("apiKeyOptional")}</label>
+                <input id="local-ai-key" className="input" type="password" value={localDraft.key}
+                  autoComplete="off" spellCheck={false}
+                  placeholder={localDraft.hasKey ? t("apiKeySaved") : t("localKeyPlaceholder")}
+                  onChange={(e) => localDraft.setKey(e.target.value)} />
+                {localDraft.hasKey && <button type="button" className="btn sm" onClick={() => { void localDraft.save(true); }}>{t("apiKeyClear")}</button>}
+                {localDraft.cleared && <span role="status">{t("apiKeyRemoved")}</span>}
               </div>
               <div className="form-row">
                 <label>{t("model")}</label>
@@ -233,7 +246,7 @@ export default function AiSettings() {
               <div className="form-row">
                 <label />
                 <div className="ai-detect">
-                  <button className="btn sm" disabled={discovery.loading} onClick={() => void discovery.load()}>
+                  <button className="btn sm" disabled={discovery.loading} onClick={() => { void localDraft.save().then(ok => { if (ok) void discovery.load(); }); }}>
                     {discovery.loading ? <Loader2 size={13} className="spin" /> : <RefreshCw size={13} />} 检测模型
                   </button>
                   {detectMsg && <span className="ai-detect-msg">{detectMsg}</span>}
@@ -289,6 +302,8 @@ export default function AiSettings() {
               </div>
             </>
           )}
+
+          <AiInstructionEditor />
 
           <label className="checkbox" style={{ marginTop: 6 }}>
             <input

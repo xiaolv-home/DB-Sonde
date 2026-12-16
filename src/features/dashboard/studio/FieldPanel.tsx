@@ -7,14 +7,13 @@
  * 选中的组件用到的字段会亮起来,一眼看到「这张图用了什么」。
  */
 import { useMemo, useState } from "react";
-import { Boxes, ChevronDown, PanelLeftClose, Plus, Search, Settings2 } from "lucide-react";
+import { Boxes, PanelLeftClose, Plus, Search, Settings2 } from "lucide-react";
 import { isTimeField, type DatasetField } from "../../datasets/domain";
 import { useDatasets } from "../../datasets/datasetsStore";
-import { openAsset } from "../../assets/AssetShell";
+import DatasetPicker from "./DatasetPicker";
 import type { DashboardWidget } from "../domain";
 import { FieldIcon, endFieldDrag, startFieldDrag } from "./Shelf";
 import { shelfItems, shelvesOf, toggleField } from "./smart";
-import { MenuItem, Pop } from "../../../components/StudioKit";
 
 export default function FieldPanel({ widget, datasetId, onDataset, onChange, onCollapse }: {
   widget?: DashboardWidget;
@@ -25,12 +24,10 @@ export default function FieldPanel({ widget, datasetId, onDataset, onChange, onC
   onCollapse: () => void;
 }) {
   const datasets = useDatasets((s) => s.datasets);
-  const loaded = useDatasets((s) => s.loaded);
   const dataWidget = widget && shelvesOf(widget.type).length > 0;
   const activeId = dataWidget && widget.datasetId ? widget.datasetId : datasetId;
   const dataset = datasets.find((d) => d.id === activeId);
   const [q, setQ] = useState("");
-  const [pick, setPick] = useState<HTMLElement | null>(null);
 
   const used = useMemo(() => {
     const out = new Set<string>();
@@ -46,29 +43,6 @@ export default function FieldPanel({ widget, datasetId, onDataset, onChange, onC
   // 时间放最前面:做趋势图第一个要找的就是它
   const dims = fields.filter((f) => f.role === "dimension").sort((a, b) => Number(isTimeField(b)) - Number(isTimeField(a)));
   const measures = fields.filter((f) => f.role === "measure");
-
-  const choose = (id: string) => {
-    setPick(null);
-    if (dataWidget && widget) {
-      if (id === widget.datasetId) return;
-      // 换数据集:旧字段多半对不上了,留着只会查出一句报错
-      const names = new Set(datasets.find((d) => d.id === id)?.fields.map((f) => f.name) ?? []);
-      const keep = (n?: string) => (n && names.has(n) ? n : undefined);
-      const dims = (widget.bindings.dimensions ?? []).filter((d) => names.has(d));
-      onChange({
-        ...widget,
-        datasetId: id,
-        bindings: {
-          ...widget.bindings,
-          dimensions: dims, dimension: dims[0],
-          seriesDimension: keep(widget.bindings.seriesDimension),
-          measures: (widget.bindings.measures ?? []).filter((m) => names.has(m)),
-          conditions: (widget.bindings.conditions ?? []).filter((c) => names.has(c.field)),
-        },
-      });
-    }
-    onDataset(id);
-  };
 
   const row = (f: DatasetField) => {
     const on = used.has(f.name);
@@ -88,28 +62,9 @@ export default function FieldPanel({ widget, datasetId, onDataset, onChange, onC
   return (
     <aside className="st-fields">
       <div className="st-fields-head">
-        <button type="button" className={`st-ds-pick ${dataset ? "" : "empty"}`} onClick={(e) => setPick(pick ? null : e.currentTarget)}>
-          <Boxes size={14} />
-          <span>{dataset?.name || (loaded ? "选数据集" : "正在读…")}</span>
-          <ChevronDown size={13} />
-        </button>
+        <DatasetPicker datasetId={activeId} widget={dataWidget ? widget : undefined} onDataset={onDataset} onChange={onChange} />
         <button type="button" className="icon-btn" title="收起字段面板" onClick={onCollapse}><PanelLeftClose size={14} /></button>
       </div>
-      {pick && (
-        <Pop anchor={pick} width={260} onClose={() => setPick(null)}>
-          <div className="st-menu-scroll">
-            {datasets.map((d) => (
-              <MenuItem key={d.id} on={d.id === dataset?.id} icon={<Boxes size={13} />}
-                hint={`${d.fields.filter((f) => !f.hidden).length} 列`} onClick={() => choose(d.id)}>{d.name || "未命名数据集"}</MenuItem>
-            ))}
-            {datasets.length === 0 && <p className="st-empty">还没有数据集</p>}
-          </div>
-          <div className="st-pm-sep" />
-          <MenuItem icon={<Plus size={13} />} onClick={() => { setPick(null); useDatasets.getState().edit("new"); }}>新建数据集</MenuItem>
-          <MenuItem icon={<Settings2 size={13} />} onClick={() => { setPick(null); openAsset("datasets"); }}>管理全部数据集</MenuItem>
-        </Pop>
-      )}
-
       {!dataset ? (
         <div className="st-fields-empty">
           <Boxes size={22} />

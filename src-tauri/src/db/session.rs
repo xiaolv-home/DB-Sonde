@@ -2,14 +2,12 @@
 
 use std::time::Instant;
 
-use futures_util::TryStreamExt;
-use serde_json::Value;
-use sqlx::Row;
+use sqlx::Executor;
 
-use super::query::{returns_rows, run_query, strip_leading_noise};
+use super::query::{collect_statement, finish_statement, run_query, strip_leading_noise};
 use super::{routines, value, DbPool};
 use crate::error::{AppError, AppResult};
-use crate::models::{ColumnMeta, QueryResult};
+use crate::models::QueryResult;
 
 /// A held transaction for a manual-commit (autocommit-off) session. Statements
 /// run on this same connection until the user commits or rolls back.
@@ -218,81 +216,24 @@ pub async fn run_query_on_tx(
     if strip_leading_noise(sql).split_whitespace().next().is_some_and(|word| word.eq_ignore_ascii_case("CALL")) {
         return routines::call_sql_tx(tx, sql, cap).await;
     }
-    if !returns_rows(sql) {
-        let affected = match tx {
-            SessionTx::MySql(t) => {
-                let mut sp = t.begin().await?;
-                let n = sqlx::Executor::execute(&mut *sp, sql).await?.rows_affected();
-                sp.commit().await?;
-                n
-            }
-            SessionTx::Postgres(t) => {
-                let mut sp = t.begin().await?;
-                let n = sqlx::query(sql).execute(&mut *sp).await?.rows_affected();
-                sp.commit().await?;
-                n
-            }
-            SessionTx::Sqlite(t) => {
-                let mut sp = t.begin().await?;
-                let n = sqlx::query(sql).execute(&mut *sp).await?.rows_affected();
-                sp.commit().await?;
-                n
-            }
-        };
-        return Ok(QueryResult {
-            additional_results: None,
-            rows_affected: Some(affected),
-            message: Some(format!("{affected} row(s) affected")),
-            elapsed_ms: started.elapsed().as_millis(),
-            ..Default::default()
-        });
-    }
-
-    let mut columns: Vec<ColumnMeta> = Vec::new();
-    let mut rows: Vec<Vec<Value>> = Vec::new();
-    let mut truncated = false;
-
     macro_rules! collect_tx {
-        ($parent:expr, |$conn:ident| $stream:expr, $cell:path) => {{
+        ($parent:expr, $query:expr, $cell:path) => {{
             let mut sp = $parent.begin().await?;
-            {
-                let $conn = &mut *sp;
-                let mut stream = $stream;
-                while let Some(row) = stream.try_next().await? {
-                    if columns.is_empty() {
-                        columns = value::columns_from_row(&row);
-                    }
-                    if rows.len() >= cap {
-                        truncated = true;
-                        break;
-                    }
-                    let n = row.columns().len();
-                    let mut cells = Vec::with_capacity(n);
-                    for i in 0..n {
-                        cells.push($cell(&row, i));
-                    }
-                    rows.push(cells);
-                }
-            }
+            let result = collect_statement(
+                (&mut *sp).fetch_many($query), $cell, |done| done.rows_affected(), cap,
+            ).await?;
             sp.commit().await?;
+            result
         }};
     }
 
-    match tx {
-        SessionTx::MySql(t) => collect_tx!(t, |c| sqlx::Executor::fetch(c, sql), value::mysql_value),
-        SessionTx::Postgres(t) => collect_tx!(t, |c| sqlx::query(sql).fetch(c), value::pg_value),
-        SessionTx::Sqlite(t) => collect_tx!(t, |c| sqlx::query(sql).fetch(c), value::sqlite_value),
-    }
-
-    Ok(QueryResult {
-            additional_results: None,
-        columns,
-        rows,
-        rows_affected: None,
-        truncated,
-        elapsed_ms: started.elapsed().as_millis(),
-        message: None,
-    })
+    let mut result = match tx {
+        SessionTx::MySql(t) => collect_tx!(t, sql, value::mysql_value),
+        SessionTx::Postgres(t) => collect_tx!(t, sqlx::query(sql), value::pg_value),
+        SessionTx::Sqlite(t) => collect_tx!(t, sqlx::query(sql), value::sqlite_value),
+    };
+    finish_statement(&mut result, sql, started);
+    Ok(result)
 }
 
 #[cfg(test)]
@@ -442,6 +383,27 @@ mod batch_tests {
         assert_eq!(ids(&raw).await, vec![1, 2], "第一条也得撤销");
         // 不核对的语句不受影响
         assert_eq!(run_statements(&db, &["DELETE FROM items WHERE id = 99".to_string()], &[None]).await.unwrap(), 0);
+    }
+
+    #[tokio::test]
+    async fn ambiguous_match_rolls_back_only_the_current_batch() {
+        let (db, raw) = fixture().await;
+        sqlx::query("INSERT INTO items VALUES (1, 'same'), (2, 'same')")
+            .execute(&raw).await.unwrap();
+        let statements = [
+            "INSERT INTO items VALUES (3, 'added')".to_string(),
+            "DELETE FROM items WHERE name = 'same'".to_string(),
+        ];
+        let expected = [Some(1), Some(1)];
+        assert!(run_statements(&db, &statements, &expected).await.is_err());
+        assert_eq!(ids(&raw).await, vec![1, 2]);
+
+        let mut tx = begin_tx(&db).await.unwrap();
+        run_statements_on_tx(&mut tx, &["INSERT INTO items VALUES (4, 'prior')".into()], &[Some(1)])
+            .await.unwrap();
+        assert!(run_statements_on_tx(&mut tx, &statements, &expected).await.is_err());
+        commit_tx(tx).await.unwrap();
+        assert_eq!(ids(&raw).await, vec![1, 2, 4]);
     }
 
     /// 空批次不该去开一笔事务。

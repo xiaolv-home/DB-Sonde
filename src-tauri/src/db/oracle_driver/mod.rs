@@ -134,10 +134,10 @@ pub async fn list_schemas(conn: &OracleConn) -> AppResult<Vec<String>> {
     }
 }
 
-pub async fn list_tables(conn: &OracleConn, owner: &str) -> AppResult<Vec<TableInfo>> {
+pub async fn list_tables(conn: &OracleConn, owner: &str, table: Option<&str>) -> AppResult<Vec<TableInfo>> {
     match conn {
-        OracleConn::Thin(h) => thin::list_tables(h, owner).await,
-        OracleConn::Thick(h) => thick::list_tables(h, owner).await,
+        OracleConn::Thin(h) => thin::list_tables(h, owner, table).await,
+        OracleConn::Thick(h) => thick::list_tables(h, owner, table).await,
     }
 }
 
@@ -275,7 +275,7 @@ mod live_tests {
         let info = super::connect(&cfg, v["password"].as_str()).await.expect("连不上");
         let crate::db::DbPool::Oracle(conn) = info.pool else { panic!("不是 Oracle 连接") };
         let owner = v["owner"].as_str().unwrap_or("QH");
-        let tables = super::list_tables(&conn, owner).await.expect("读表");
+        let tables = super::list_tables(&conn, owner, None).await.expect("读表");
         let with_comment = tables.iter().filter(|t| t.comment.is_some()).count();
         assert!(with_comment > 0, "{owner} 下没有一张表读出注释");
         let first = tables.iter().find(|t| t.comment.is_some()).unwrap();
@@ -318,7 +318,7 @@ mod live_tests {
             super::run_query(&conn, &sql, 10).await.unwrap_or_else(|e| panic!("{sql} 失败:{e}"));
             println!("{sql} ok");
         }
-        let left_tables = super::list_tables(&conn, owner).await.expect("读表");
+        let left_tables = super::list_tables(&conn, owner, None).await.expect("读表");
         assert!(!left_tables.iter().any(|t| t.name == "SONDE_DROP_V"), "视图还在");
         let left_routines = super::list_routines(&conn, owner).await.expect("读存储过程");
         assert!(!left_routines.iter().any(|r| r.name.starts_with("SONDE_DROP_")), "存储过程 / 函数还在");
@@ -334,7 +334,7 @@ mod live_tests {
         apply(&tbl, &Change::Comment { text: "临时表".into() }).await.expect("改表注释");
         let cols = super::list_columns(&conn, owner, "SONDE_ALTER_T").await.expect("读字段");
         assert_eq!(cols.iter().find(|c| c.name == "NAME").and_then(|c| c.comment.clone()).as_deref(), Some("名字 it's"));
-        let tables = super::list_tables(&conn, owner).await.expect("读表");
+        let tables = super::list_tables(&conn, owner, None).await.expect("读表");
         assert_eq!(tables.iter().find(|t| t.name == "SONDE_ALTER_T").and_then(|t| t.comment.clone()).as_deref(), Some("临时表"));
         super::run_query(&conn, &format!("DROP TABLE {owner}.SONDE_ALTER_T"), 10).await.expect("删临时表");
         println!("Oracle 改表 / 列注释 ok");

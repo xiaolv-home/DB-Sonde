@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use sqlx::Row;
+use sqlx::{Executor, QueryBuilder, Row};
 
 use super::{clickhouse_driver, oracle_driver, DbPool};
 use crate::error::AppResult;
@@ -44,12 +44,12 @@ fn mysql_table_kind(is_view: i64) -> String {
 pub async fn list_databases(pool: &DbPool, kind: DbKind) -> AppResult<Vec<String>> {
     match pool {
         DbPool::MySql(super::MySql { pool: p, .. }) => {
-            let rows = sqlx::query(
-                "SELECT schema_name FROM information_schema.schemata ORDER BY schema_name",
-            )
-            .fetch_all(p)
-            .await?;
-            Ok(rows.iter().filter_map(|r| r.try_get(0).ok()).collect())
+            let rows = p.fetch_all("SHOW DATABASES").await?;
+            let mut databases = rows.iter()
+                .map(|row| row.try_get::<String, _>(0))
+                .collect::<Result<Vec<_>, _>>()?;
+            databases.sort_unstable();
+            Ok(databases)
         }
         DbPool::Postgres(p) => {
             let rows = sqlx::query(
@@ -92,10 +92,21 @@ pub async fn list_schemas(pool: &DbPool, _database: &str) -> AppResult<Vec<Strin
 
 /// Tables and views inside a namespace. For MySQL the namespace is `database`;
 /// for PostgreSQL it's `schema`; SQLite ignores both.
+#[cfg(test)]
 pub async fn list_tables(pool: &DbPool, database: &str, schema: &str) -> AppResult<Vec<TableInfo>> {
+    list_tables_filtered(pool, database, schema, None).await
+}
+
+/// The inspector can restore a single heading without enumerating the namespace.
+pub async fn list_tables_filtered(
+    pool: &DbPool,
+    database: &str,
+    schema: &str,
+    table: Option<&str>,
+) -> AppResult<Vec<TableInfo>> {
     match pool {
         DbPool::MySql(super::MySql { pool: p, .. }) => {
-            let rows = sqlx::query(
+            let mut query = QueryBuilder::<sqlx::MySql>::new(
                 "SELECT t.table_name, \
                         CAST(CASE WHEN v.table_name IS NOT NULL \
                                       OR UPPER(CAST(t.table_type AS CHAR)) LIKE '%VIEW%' \
@@ -106,11 +117,13 @@ pub async fn list_tables(pool: &DbPool, database: &str, schema: &str) -> AppResu
                  FROM information_schema.tables t \
                  LEFT JOIN information_schema.views v \
                    ON v.table_schema = t.table_schema AND v.table_name = t.table_name \
-                 WHERE t.table_schema = ? ORDER BY t.table_name",
-            )
-            .bind(database)
-            .fetch_all(p)
-            .await?;
+                 WHERE t.table_schema = ",
+            );
+            query.push_bind(database);
+            if let Some(name) = table {
+                query.push(" AND t.table_name = ").push_bind(name);
+            }
+            let rows = query.push(" ORDER BY t.table_name").build().fetch_all(p).await?;
             Ok(rows
                 .iter()
                 .filter_map(|r| {
@@ -129,7 +142,7 @@ pub async fn list_tables(pool: &DbPool, database: &str, schema: &str) -> AppResu
                 .collect())
         }
         DbPool::Postgres(p) => {
-            let rows = sqlx::query(
+            let mut query = QueryBuilder::<sqlx::Postgres>::new(
                 "SELECT c.relname, \
                         CASE WHEN c.relkind IN ('v', 'm') THEN 'view' ELSE 'table' END, \
                         am.amname, CASE WHEN c.reltuples < 0 THEN NULL ELSE c.reltuples::bigint END, \
@@ -138,12 +151,13 @@ pub async fn list_tables(pool: &DbPool, database: &str, schema: &str) -> AppResu
                  FROM pg_class c \
                  JOIN pg_namespace n ON n.oid = c.relnamespace \
                  LEFT JOIN pg_am am ON am.oid = c.relam \
-                 WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm') \
-                 ORDER BY c.relname",
-            )
-            .bind(schema)
-            .fetch_all(p)
-            .await?;
+                 WHERE c.relkind IN ('r', 'p', 'v', 'm') AND n.nspname = ",
+            );
+            query.push_bind(schema);
+            if let Some(name) = table {
+                query.push(" AND c.relname = ").push_bind(name);
+            }
+            let rows = query.push(" ORDER BY c.relname").build().fetch_all(p).await?;
             Ok(rows
                 .iter()
                 .filter_map(|r| {
@@ -162,13 +176,14 @@ pub async fn list_tables(pool: &DbPool, database: &str, schema: &str) -> AppResu
                 .collect())
         }
         DbPool::Sqlite(p) => {
-            let rows = sqlx::query(
+            let mut query = QueryBuilder::<sqlx::Sqlite>::new(
                 "SELECT name, type FROM sqlite_master \
-                 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%' \
-                 ORDER BY name",
-            )
-            .fetch_all(p)
-            .await?;
+                 WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'",
+            );
+            if let Some(name) = table {
+                query.push(" AND name = ").push_bind(name);
+            }
+            let rows = query.push(" ORDER BY name").build().fetch_all(p).await?;
             Ok(rows
                 .iter()
                 .filter_map(|r| {
@@ -178,8 +193,8 @@ pub async fn list_tables(pool: &DbPool, database: &str, schema: &str) -> AppResu
                 })
                 .collect())
         }
-        DbPool::Oracle(h) => oracle_driver::list_tables(h, schema).await,
-        DbPool::ClickHouse(h) => clickhouse_driver::list_tables(h, database).await,
+        DbPool::Oracle(h) => oracle_driver::list_tables(h, schema, table).await,
+        DbPool::ClickHouse(h) => clickhouse_driver::list_tables(h, database, table).await,
     }
 }
 
@@ -626,6 +641,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![("sales", "table"), ("sales_view", "view")]
         );
+        let one = list_tables_filtered(&db_pool, "main", "main", Some("sales_view")).await.unwrap();
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].kind, "view");
+        for name in ["sales%", "sales'", "other"] {
+            assert!(list_tables_filtered(&db_pool, "main", "main", Some(name)).await.unwrap().is_empty());
+        }
         let columns = list_columns(&db_pool, "main", "main", "sales")
             .await
             .unwrap();

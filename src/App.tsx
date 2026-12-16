@@ -14,6 +14,7 @@ import { openAsset } from "./features/assets/AssetShell";
 import { AiFeature, AssetFeatures, EntityFeature } from "./features/FeatureHosts";
 import { useDrag } from "./hooks/useDrag";
 import { useI18n } from "./hooks/useI18n";
+import { api } from "./lib/api";
 import { useApp } from "./store/appStore";
 import { kindLabel } from "./types";
 
@@ -22,41 +23,41 @@ function Toolbar() {
   const panelOpen = useAi(s => s.panelOpen);
   const activeKind = useApp(s => s.tabs.find(tab => tab.id === s.activeTabId)?.kind);
   return (
-    <div className="toolbar">
+    <header className="toolbar">
       <div className="brand">
-        <img className="logo" src="/db-sonde.png" alt="" />
-        DB Sonde <small>beta</small>
+        <img className="brand-icon" src="/db-sonde.png" alt="" />
+        <span>DB Sonde</span>
       </div>
+      <nav className="toolbar-workspaces" aria-label={t("toolbar.workspaces")}>
+        <button className="btn toolbar-tool" aria-expanded={panelOpen} onClick={() => useAi.getState().togglePanel()} title="AI" aria-label="AI">
+          <Sparkles size={15} /> <span>AI</span>
+        </button>
+        <button className="btn toolbar-tool" aria-current={activeKind === "analysis" ? "page" : undefined} onClick={() => useApp.getState().openAnalysisTab()} title={t("toolbar.analysis")} aria-label={t("toolbar.analysis")}>
+          <LineChart size={15} /> <span>{t("toolbar.analysis")}</span>
+        </button>
+        <button className="btn toolbar-tool" aria-current={activeKind === "dashboard" ? "page" : undefined} onClick={() => useApp.getState().openDashboardTab()} title={t("toolbar.dashboard")} aria-label={t("toolbar.dashboard")}>
+          <LayoutDashboard size={15} /> <span>{t("toolbar.dashboard")}</span>
+        </button>
+        <button className="btn toolbar-tool" onClick={() => openAsset("datasets")} title={t("toolbar.assets")} aria-label={t("toolbar.assets")}>
+          <Boxes size={15} /> <span>{t("toolbar.assets")}</span>
+        </button>
+      </nav>
       <div className="toolbar-spacer" />
-      <button className="btn" aria-expanded={panelOpen} onClick={() => useAi.getState().togglePanel()}>
-        <Sparkles size={15} /> AI
+      <button className="btn toolbar-new" title={t("toolbar.newConnection")} aria-label={t("toolbar.newConnection")} onClick={() => useApp.getState().openDialog()}>
+        <Plus size={15} /> <span>{t("toolbar.newConnection")}</span>
       </button>
-      {/* 「分析」是独立工作区,不是聊天框里的一个模式:
-          数据范围由人在表单里锁死,AI 只管分析和做图 —— 抽参判错了看不出来,
-          分析判错了一眼就看见,该谁干的活归谁。 */}
-      <button className="btn" aria-current={activeKind === "analysis" ? "page" : undefined} onClick={() => useApp.getState().openAnalysisTab()} title="锁定数据范围,让 AI 做分析和看板">
-        <LineChart size={15} /> 分析
-      </button>
-      <button className="btn" aria-current={activeKind === "dashboard" ? "page" : undefined} onClick={() => useApp.getState().openDashboardTab()}>
-        <LayoutDashboard size={15} /> {t("toolbar.dashboard")}
-      </button>
-      {/* 数据集 / 指标 / 链路画布 / 监控中心收在一个「数据资产」浮层里,进去左侧随时互跳。 */}
-      <button className="btn" onClick={() => openAsset("datasets")} title="数据集 / 指标口径 / 链路画布 / 监控中心">
-        <Boxes size={15} /> 数据资产
-      </button>
-      <button className="btn" onClick={() => useApp.getState().openDialog()}>
-        <Plus size={15} /> {t("toolbar.newConnection")}
-      </button>
-      <button
-        className="btn language-btn"
-        title={t("language.switch")}
-        onClick={() => useApp.getState().setLanguage(language === "zh-CN" ? "en" : "zh-CN")}
-      >
-        {language === "zh-CN" ? "EN" : "中文"}
-      </button>
-      <SyntaxThemePicker />
-      <ThemePicker />
-    </div>
+      <div className="toolbar-preferences">
+        <button
+          className="btn language-btn"
+          title={t("language.switch")}
+          onClick={() => useApp.getState().setLanguage(language === "zh-CN" ? "en" : "zh-CN")}
+        >
+          {language === "zh-CN" ? "EN" : "中文"}
+        </button>
+        <SyntaxThemePicker />
+        <ThemePicker />
+      </div>
+    </header>
   );
 }
 
@@ -103,7 +104,7 @@ function Toast() {
   if (!toast) return null;
   const Icon = toast.kind === "error" ? CircleX : toast.kind === "success" ? CircleCheck : toast.kind === "warn" ? TriangleAlert : Info;
   return (
-    <div className={`toast ${toast.kind}`}>
+    <div className={`toast ${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
       <Icon size={15} />
       <span>{toast.text}</span>
     </div>
@@ -116,7 +117,16 @@ export default function App() {
   const passwordPromptId = useApp((s) => s.passwordPromptId);
 
   useEffect(() => {
-    void useApp.getState().init();
+    void useApp.getState().init().then(async () => {
+      if (!await api.takeLegacyStorageNotice().catch(() => false)) return;
+      const { language, showToast } = useApp.getState();
+      showToast({
+        kind: "info",
+        text: language === "zh-CN"
+          ? "旧密码、AI 设置和历史仍加密保留。连接时请重新输入数据库密码，AI 设置需重新填写。"
+          : "Previous passwords, AI settings and history remain encrypted. Re-enter passwords when connecting and configure AI again.",
+      });
+    });
     void import("./features/metrics/importCatalog")
       .then(module => module.loadConfiguredCatalog())
       .catch(error => useApp.getState().showToast({ kind: "error", text: `指标目录导入失败：${String(error)}` }));

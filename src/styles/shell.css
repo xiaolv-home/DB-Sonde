@@ -10,42 +10,82 @@
 }
 
 .toolbar {
-  height: 46px;
-  flex: 0 0 46px;
+  height: 48px;
+  flex: 0 0 48px;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 0 12px;
-  background: var(--header);
+  gap: 12px;
+  padding: 0 14px;
+  background: var(--surface);
   border-bottom: 1px solid var(--divider);
+  container: app-toolbar / inline-size;
 }
-
-/* 常驻导航轻一点，当前工作区用同一组强调色定位。 */
-.toolbar > .btn { background: transparent; border-color: transparent; color: var(--text-2); }
-.toolbar > .btn:hover { background: var(--surface-2); border-color: var(--border); color: var(--text); }
-.toolbar > .btn[aria-current="page"],
-.toolbar > .btn[aria-expanded="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--text); }
-.toolbar > .btn[aria-current="page"] svg,
-.toolbar > .btn[aria-expanded="true"] svg { color: var(--accent); }
-.toolbar .language-btn { border-left-color: var(--divider); border-radius: 0; }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 9px;
-  font-weight: 600;
-  padding-right: 8px;
+  gap: 8px;
+  flex: none;
+  padding-right: 14px;
+  border-right: 1px solid var(--divider);
+  font-weight: 660;
+  font-size: 15px;
+  white-space: nowrap;
 }
-.brand .logo {
-  width: 24px;
-  height: 24px;
-  border-radius: 6px;
-  object-fit: cover;
+.brand-icon {
+  display: block;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  object-fit: contain;
 }
-.brand small {
-  color: var(--text-3);
-  font-weight: 500;
-  font-size: 14px;
+
+.toolbar-workspaces, .toolbar-preferences {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: 3px;
+}
+.toolbar-workspaces .btn {
+  height: 30px;
+  padding-inline: 9px;
+  background: transparent;
+  border-color: transparent;
+  color: var(--text-2);
+}
+.toolbar-workspaces .btn:hover { background: var(--surface-2); color: var(--text); }
+.toolbar-workspaces .btn:is([aria-current="page"], [aria-expanded="true"]) {
+  background: var(--accent-soft);
+  border-color: transparent;
+  color: var(--accent);
+}
+.toolbar .toolbar-new {
+  flex: none;
+  background: var(--accent-soft);
+  border-color: color-mix(in srgb, var(--accent-border) 50%, var(--divider));
+  color: var(--accent);
+}
+.toolbar .toolbar-new:hover { border-color: var(--accent-border); }
+.toolbar-preferences { padding-left: 10px; border-left: 1px solid var(--divider); }
+.toolbar .language-btn {
+  min-width: 32px;
+  justify-content: center;
+  font-size: var(--size-meta);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-2);
+}
+.toolbar .language-btn:hover { background: var(--surface-2); }
+
+@container app-toolbar (max-width: 720px) {
+  .toolbar-workspaces .toolbar-tool { width: 32px; padding: 0; justify-content: center; }
+  .toolbar-workspaces .toolbar-tool > span { display: none; }
+}
+@container app-toolbar (max-width: 520px) {
+  .toolbar .toolbar-new { width: 32px; padding: 0; justify-content: center; }
+  .toolbar .toolbar-new > span { display: none; }
+  .brand { padding-right: 8px; }
+  .toolbar-preferences { padding-left: 6px; }
 }
 
 .toolbar-spacer {
@@ -73,19 +113,19 @@
   align-items: center;
   gap: 6px;
   height: 30px;
-  padding: 0 12px;
+  padding: 0 10px;
   border-radius: var(--radius-sm);
-  border: 1px solid var(--border);
-  background: var(--surface-2);
+  border: 1px solid var(--divider);
+  background: var(--surface);
   color: var(--text);
-  font-size: 15.5px;
-  font-weight: 500;
+  font-size: var(--size-ui);
+  font-weight: 550;
   cursor: default;
   transition: background var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
   white-space: nowrap;
 }
 .btn:hover {
-  background: var(--surface-3);
+  background: var(--surface-2);
   border-color: var(--border-2);
 }
 .btn:active {
@@ -119,9 +159,9 @@
   background: var(--surface-3);
 }
 .btn.sm {
-  height: 26px;
-  padding: 0 9px;
-  font-size: 15px;
+  height: 28px;
+  padding: 0 8px;
+  font-size: var(--size-ui);
 }
 .btn:disabled {
   opacity: 0.5;
@@ -130,8 +170,8 @@
 .icon-btn {
   display: inline-grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 28px;
+  height: 28px;
   border-radius: var(--radius-sm);
   border: 1px solid transparent;
   background: transparent;
@@ -140,64 +180,8 @@
   transition: background var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
 }
 .icon-btn:hover {
-  background: var(--surface-3);
+  background: var(--surface-2);
   color: var(--text);
-}
-
-/* context menu */
-.ctx-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 150;
-}
-.ctx-menu {
-  position: fixed;
-  z-index: 151;
-  min-width: 190px;
-  padding: 5px;
-  background: var(--popover);
-  border: 1px solid var(--border-2);
-  border-radius: 9px;
-  box-shadow: var(--shadow);
-}
-.ctx-item {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  height: 30px;
-  padding: 0 10px;
-  border-radius: 6px;
-  color: var(--text);
-  font-size: 15.5px;
-  cursor: default;
-  transition: background var(--dur-1) var(--ease);
-}
-.ctx-item:hover {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-.ctx-item.danger:hover {
-  background: color-mix(in srgb, var(--red) 16%, transparent);
-  color: var(--red);
-}
-.ctx-sep {
-  height: 1px;
-  margin: 5px 6px;
-  background: var(--border);
-}
-.ctx-menu.wide {
-  min-width: 260px;
-}
-.ctx-head {
-  padding: 4px 10px 6px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--text-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.ctx-head.mono {
-  font-family: var(--mono);
 }
 
 /* 分隔条:热区宽,线细。鼠标路过不闪(带一点延迟才亮),停住或按下才出现一道细线。 */
@@ -242,8 +226,8 @@
   position: absolute;
   left: 50%;
   top: 50%;
-  width: 32px;
-  height: 3px;
+  width: 28px;
+  height: 2px;
   border-radius: 2px;
   transform: translate(-50%, -50%);
   background: var(--border-2);
@@ -259,22 +243,27 @@
 
 /* ---------- status bar ---------- */
 .statusbar {
-  height: 26px;
-  flex: 0 0 26px;
+  height: 24px;
+  flex: 0 0 24px;
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 0;
   padding: 0 12px;
   background: var(--header);
   border-top: 1px solid var(--border);
   color: var(--text-3);
-  font-size: 14.5px;
+  font-size: var(--size-meta);
+  font-variant-numeric: tabular-nums;
 }
 .statusbar .sb-item {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
+  padding: 0 10px;
+  white-space: nowrap;
 }
+.statusbar .sb-item:first-child { padding-left: 0; }
+.statusbar .sb-item + .sb-item { border-left: 1px solid var(--divider); }
 .statusbar .sb-spacer {
   flex: 1;
 }
@@ -288,7 +277,7 @@
   background: var(--surface);
   color: var(--text);
   padding: 0 10px;
-  font-size: 16px;
+  font-size: var(--size-reading);
   font-family: inherit;
   outline: none;
   width: 100%;
@@ -297,7 +286,7 @@
 .input:focus,
 .select:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 .input::placeholder {
   color: var(--text-3);
@@ -319,7 +308,7 @@
   overflow: auto;
   background: var(--surface);
   border: 1px solid var(--border-2);
-  border-radius: 12px;
+  border-radius: var(--radius);
   box-shadow: var(--shadow);
 }
 /* 长表单只滚动正文，标题和操作始终在视口内。非表单弹窗保持原布局。 */
@@ -331,14 +320,16 @@
 .modal-head {
   display: flex;
   align-items: center;
-  padding: 16px 18px 6px;
+  padding: 12px 18px 8px;
+  background: var(--header);
 }
 .modal-head h3 {
   margin: 0;
-  font-size: 18px;
+  font-size: var(--size-title);
   display: flex;
   align-items: center;
   gap: 8px;
+  font-weight: 640;
 }
 .confirm-modal {
   width: 460px;
@@ -372,10 +363,10 @@
 }
 .form-row label {
   display: block;
-  font-size: 14.5px;
+  font-size: var(--size-ui);
   color: var(--text-2);
   margin-bottom: 6px;
-  font-weight: 500;
+  font-weight: 550;
 }
 .form-grid {
   display: grid;
@@ -395,15 +386,15 @@
   gap: 6px;
   flex-wrap: wrap;
 }
-/* 一组可换行的芯片(连接类型、模型供应商…)。选中和标签胶囊同一个意思:兑一点强调色。 */
+/* Engine and provider choices keep their selected state in place. */
 .kind-tabs button {
   height: 30px;
   padding: 0 12px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border);
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: 15.5px;
+  font-size: var(--size-ui);
   font-weight: 500;
   cursor: default;
   transition:
@@ -427,65 +418,53 @@
   flex-wrap: wrap;
 }
 .swatch {
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--radius-sm);
   cursor: default;
-  border: 2px solid transparent;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
-  transition: transform var(--dur-1) var(--ease);
+  border: 1px solid var(--divider);
 }
-.swatch:hover {
-  transform: scale(1.08);
-}
-.swatch.on {
-  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--text-2);
-}
+.swatch:hover { border-color: var(--text-2); }
+.swatch.on { outline: 1px solid var(--text-2); outline-offset: 2px; }
 .swatch.none {
   display: grid;
   place-items: center;
   background: var(--surface-2);
-  color: var(--text-3);
-  box-shadow: inset 0 0 0 1px var(--border-2);
-}
-.swatch.none.on {
-  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
-  color: var(--text);
+  color: var(--text-2);
 }
 
 /* ---------- toast ---------- */
 .toast {
   position: fixed;
-  bottom: 40px;
-  /* 用 auto 外边距居中,不用 translateX(-50%):进场动画也要动 transform,两者一叠就会横着窜 */
-  left: 0;
-  right: 0;
+  bottom: 36px;
+  left: auto;
+  right: 14px;
   width: fit-content;
-  margin-inline: auto;
+  margin-inline: 0;
   z-index: 200;
   display: flex;
   align-items: center;
   gap: 9px;
-  padding: 10px 16px;
-  border-radius: 10px;
+  padding: 8px 11px;
+  border-radius: var(--radius);
   background: var(--popover);
   border: 1px solid var(--border-2);
   box-shadow: var(--shadow);
   color: var(--text);
-  font-size: 15.5px;
-  max-width: 70vw;
-  animation: sonde-rise var(--dur-2) var(--ease-out);
+  font-size: var(--size-ui);
+  max-width: min(480px, 76vw);
+  animation: sonde-fade var(--dur-1) var(--ease);
 }
-.toast.error {
-  border-color: color-mix(in srgb, var(--red) 55%, var(--border-2));
-}
-.toast.success {
-  border-color: color-mix(in srgb, var(--green) 55%, var(--border-2));
-}
+.toast.error { border-left: 3px solid var(--red); }
+.toast.error > svg { color: var(--red); }
+.toast.success { border-left: 3px solid var(--green); }
+.toast.success > svg { color: var(--green); }
 /* 「做了,但没达到你要的效果」—— 不是报错,可也绝不能绿 */
-.toast.warn {
-  border-color: color-mix(in srgb, var(--amber) 60%, var(--border-2));
-}
+.toast.warn { border-left: 3px solid var(--amber); }
+.toast.warn > svg { color: var(--amber); }
+.toast.info { border-left: 3px solid var(--accent); }
 .toast .tdot {
   width: 8px;
   height: 8px;

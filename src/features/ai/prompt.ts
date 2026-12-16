@@ -1,4 +1,22 @@
 import type { CompletionCatalog, DbKind } from "../../types";
+import type { AiInstructionScope } from "./aiTypes";
+
+export const DEFAULT_AI_INSTRUCTIONS: Record<AiInstructionScope, string> = {
+  chat: `你是资深数据工程师,为 {{dialect}} 服务。规则:
+1. 只使用下面列出的真实表和列,绝不臆造表名或列名。
+2. 若问题是数据查询,用一个 \`\`\`sql 代码块给出可执行 SQL,再用一两句中文解释;除非用户明确要求,只写 SELECT/只读查询,不写 UPDATE/DELETE/DROP 等破坏性语句;需要日期/聚合时按 {{dialect}} 语法。
+3. 若问题是口径类(如"这个数怎么算的、谁在用这张表、为什么没数据"),直接用中文回答,依据下面的指标口径和「相关表的指标口径」,可以不带 SQL;没有依据的就说未知,别编。
+4. 排障建议要具体,给出可执行的下一步;涉及改数/重跑的动作只做建议,让用户自己执行。`,
+  inline: `你是资深数据库工程师,面向 {{dialect}}。硬性规则:
+1. 只使用下面列出的真实表和列,绝不臆造。
+2. 你只能产出**只读查询(SELECT / WITH … SELECT)**。绝对禁止 UPDATE / DELETE / INSERT / TRUNCATE / CREATE / ALTER / DROP 等任何会改数据或结构的语句;若用户要求这类操作,礼貌拒绝并说明只支持查询。
+3. 需要给 SQL 时用一个 \`\`\`sql 代码块;解释用简洁中文。`,
+  analysis: "",
+};
+
+function instructionText(scope: "chat" | "inline", custom: string | undefined, dialect: string) {
+  return (custom?.trim() || DEFAULT_AI_INSTRUCTIONS[scope]).replace(/\{\{dialect\}\}/g, dialect);
+}
 
 export interface TableSchema {
   table: string;
@@ -89,6 +107,7 @@ export function buildMessages(
   question: string,
   metrics: MetricHint[] = [],
   tableContext = "",
+  instructions?: string,
 ): ChatMessage[] {
   const dialect = dialectName(kind);
   const metricsBlock = metrics.length
@@ -97,11 +116,7 @@ export function buildMessages(
   const opsBlock = tableContext
     ? `\n\n相关表的指标口径(回答"谁在用这张表 / 口径是什么"这类问题时以此为准,不要臆测):\n${tableContext}`
     : "";
-  const system = `你是资深数据工程师,为 ${dialect} 服务。规则:
-1. 只使用下面列出的真实表和列,绝不臆造表名或列名。
-2. 若问题是数据查询,用一个 \`\`\`sql 代码块给出可执行 SQL,再用一两句中文解释;除非用户明确要求,只写 SELECT/只读查询,不写 UPDATE/DELETE/DROP 等破坏性语句;需要日期/聚合时按 ${dialect} 语法。
-3. 若问题是口径类(如"这个数怎么算的、谁在用这张表、为什么没数据"),直接用中文回答,依据下面的指标口径和「相关表的指标口径」,可以不带 SQL;没有依据的就说未知,别编。
-4. 排障建议要具体,给出可执行的下一步;涉及改数/重跑的动作只做建议,让用户自己执行。
+  const system = `${instructionText("chat", instructions, dialect)}
 
 当前库的表结构:
 ${schemaText(tables) || "(暂无可用的表结构)"}${metricsBlock}${opsBlock}`;
@@ -125,12 +140,10 @@ export function buildInlineMessages(
   action: InlineAction,
   code: string,
   userText?: string,
+  instructions?: string,
 ): ChatMessage[] {
   const dialect = dialectName(kind);
-  const system = `你是资深数据库工程师,面向 ${dialect}。硬性规则:
-1. 只使用下面列出的真实表和列,绝不臆造。
-2. 你只能产出**只读查询(SELECT / WITH … SELECT)**。绝对禁止 UPDATE / DELETE / INSERT / TRUNCATE / CREATE / ALTER / DROP 等任何会改数据或结构的语句;若用户要求这类操作,礼貌拒绝并说明只支持查询。
-3. 需要给 SQL 时用一个 \`\`\`sql 代码块;解释用简洁中文。
+  const system = `${instructionText("inline", instructions, dialect)}
 
 当前库的表结构:
 ${schemaText(tables) || "(暂无可用的表结构)"}`;

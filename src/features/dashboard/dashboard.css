@@ -14,10 +14,10 @@
 /* 查看模式跟编辑模式一样铺满。原来左右各留 7% 想做出「阅读宽度」的感觉,
    可看板不是文章 —— 一张 111 列的明细表,每一分宽度都是能多看一列。 */
 .dashboard-workspace.preview .dash-canvas-shell { padding: 18px; }
-.dash-canvas { position: relative; min-height: 680px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 60px; gap: 8px; align-content: start; padding: 9px; border: 1px solid var(--border); border-radius: 8px; background-color: var(--surface-2); background-image: radial-gradient(var(--border-2) .7px, transparent .7px); background-size: 14px 14px; }
+.dash-canvas { position: relative; min-height: 680px; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: 60px; gap: 8px; align-content: start; padding: 9px; border: 1px solid var(--border); border-radius: var(--radius); background-color: var(--surface-2); background-image: radial-gradient(var(--divider) .6px, transparent .6px); background-size: 14px 14px; }
 .dash-canvas.preview { min-height: 620px; background-image: none; background-color: var(--surface-2); }
 .dash-canvas-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); font-size: 15px; pointer-events: none; }
-.dash-widget { min-width: 0; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 11px; background: var(--surface); box-shadow: var(--shadow-sm); transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease); }
+.dash-widget { min-width: 0; min-height: 0; overflow: hidden; position: relative; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); transition: border-color var(--dur-2) var(--ease), box-shadow var(--dur-2) var(--ease); }
 .dash-widget:hover { border-color: var(--border-2); }
 .dash-widget.selected {
   border-color: var(--accent-border);
@@ -95,23 +95,34 @@
 .dash-dt-scroll { flex: 1; min-height: 0; overflow: auto; }
 /* 占位单元格:顶住没画出来的那些列的宽度,滚动条长度和位置才跟全量渲染一致。
    不能有边框和背景,否则滚到中间会看见一道竖线。 */
-.dash-dt-pad { border: 0 !important; background: transparent !important; }
-.dash-dt table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
-.dash-dt th, .dash-dt td { border-bottom: 1px solid var(--border); border-right: 1px solid var(--border); padding: 0 10px; height: var(--dt-row-h, 34px); text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 360px; }
-.dash-dt thead th { position: sticky; top: 0; z-index: 2; background: var(--dt-head-bg, var(--surface-2)); color: var(--dt-head-text, var(--text-2)); text-align: var(--dt-head-align, left); font-size: var(--dt-head-fs, 12px); font-weight: var(--dt-head-fw, 600); height: var(--dt-head-h, 38px); cursor: pointer; user-select: none; }
-/* 透视两级表头:上层跨列的列维度值居中,下层指标名贴在它下面。 */
-.dash-dt thead th.grouphead { text-align: center; cursor: default; border-bottom-color: var(--border-2); }
-.dash-dt thead th.subhead { top: var(--dt-head-h, 38px); }
-.dash-dt th.frozen, .dash-dt td.frozen { position: sticky; z-index: 1; background: var(--surface); }
-.dash-dt thead th.frozen { z-index: 3; background: var(--dt-head-bg, var(--surface-2)); }
+.dash-dt table { border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.dash-dt th, .dash-dt td {
+  height: var(--dt-row-h); padding: 0 var(--dt-pad); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-align: left; border-bottom: 1px solid var(--border);
+  border-right: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
+}
+.dash-dt tr > .dash-dt-pad { border: 0; padding: 0; }
+.dash-dt .freeze-header { position: sticky; top: 0; z-index: 4; }
+.dash-dt thead th {
+  background: var(--dt-head-bg); color: var(--dt-head-text); text-align: var(--dt-head-align);
+  font-size: var(--dt-head-fs); font-weight: var(--dt-head-fw); height: var(--dt-head-h); cursor: pointer; user-select: none;
+}
+.dash-dt thead th.grouphead { text-align: center; cursor: default; padding: 0; }
+.dash-dt .grouphead span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.dash-dt .frozen { position: sticky; z-index: 1; }
+.dash-dt td.frozen { background: var(--surface); }
 .dash-dt td.num, .dash-dt th.num { text-align: right; font-variant-numeric: tabular-nums; }
-.dash-dt table.striped tbody tr:nth-child(even) td:not(.frozen) { background: color-mix(in srgb, var(--surface-2) 45%, transparent); }
-.dash-dt tbody tr:hover td:not(.frozen) { background: var(--surface-2); }
-.dash-dt tr.subtotal td { background: color-mix(in srgb, var(--accent) 12%, transparent); font-weight: 600; }
+.dash-dt table.striped tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--surface-2) 45%, var(--surface)); }
+.dash-dt table tbody tr:hover td { background: var(--surface-2); }
+.dash-dt table tbody tr.subtotal td { background: color-mix(in srgb, var(--accent) 12%, var(--surface)); font-weight: 600; }
 .dash-dt tfoot .coltotal td { position: sticky; bottom: 0; background: var(--surface-2); font-weight: 700; z-index: 2; }
+.dash-dt tfoot .coltotal td.frozen { z-index: 3; }
+.dash-dt-scroll[data-resize], .dash-dt-scroll[data-resize] :is(th, td) { cursor: row-resize; user-select: none; }
+.dash-dt-scroll[data-resize="column"], .dash-dt-scroll[data-resize="column"] th { cursor: col-resize; }
 .dash-dt td.drillable { cursor: pointer; color: var(--accent); }
 .dash-dt td.drillable:hover { text-decoration: underline; }
-.dash-dt-th { display: inline-flex; align-items: center; gap: 3px; }
+.dash-dt-th { vertical-align: middle; }
+.dash-dt th svg { vertical-align: middle; margin-left: 3px; }
 
 .dash-dt-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 3px 6px; flex: 0 0 auto; color: var(--text-3); font-size: 11px; }
 .dash-dt-pager button { border: 1px solid var(--border); background: var(--surface); color: var(--text-2); border-radius: 6px; width: 22px; height: 20px; cursor: pointer; }
@@ -259,10 +270,6 @@
 
 /* 取数撞到行数上限的提示:不说的话「536 行」看着就像是全部 */
 .dash-dt-truncated { color: var(--amber); font-size: 11px; font-style: normal; }
-
-/* 透视表的列分组分界线:一组列紧挨着下一组,不画线就看不出哪儿到头,
-   一眼扫过去分不清这个「总GMV」是哪天的。 */
-.dash-dt .group-start { border-left: 2px solid var(--text-3); }
 
 /* ── 仪表盘 / 进度环 ─────────────────────────────────────────────── */
 .dash-gauge { position: relative; height: 100%; min-height: 0; container-type: size; }

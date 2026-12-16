@@ -1,3 +1,15 @@
+/* Zero-dependency OOXML (.xlsx) writer & reader for query exports and tabular data imports.
+ *
+ * Key guarantees:
+ * 1. Long integer IDs (>15 digits, e.g. Snowflake / order IDs) and leading-zero codes ('001238')
+ *    are written as shared strings with Excel's '@' text format (numFmtId=49), preventing Excel
+ *    from turning them into 1.8392E+18 scientific notation or stripping leading zeros.
+ * 2. Safe numeric values (<=15 significant digits) are written as true numeric cells so Excel
+ *    formulas (SUM / AVERAGE / Sort) work out of the box.
+ * 3. Reader parses the ZIP Central Directory (handling data-descriptor entries from Excel/WPS/POI),
+ *    sharedStrings (including rich-text <r><t> runs while skipping <rPh> furigana), date serial
+ *    styles, multi-sheet workbooks, and sparse cell references (A1, C5, AA10).
+ */
 import type { Cell, QueryResult } from "../types";
 
 export const XLSX_MAX_ROWS = 1_048_576;
@@ -29,6 +41,16 @@ async function deflateRaw(bytes: Uint8Array): Promise<Uint8Array | null> {
   } catch {
     return null;
   }
+}
+
+async function inflateRaw(bytes: Uint8Array): Promise<Uint8Array> {
+  if (typeof DecompressionStream === "function") {
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    const stream = new Blob([copy]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  throw new Error("当前环境不支持解压压缩格式的 XLSX 文件");
 }
 
 function writeU16(out: number[], v: number): void {
@@ -150,6 +172,17 @@ export function excelColName(index: number): string {
     s = String.fromCharCode(65 + ((n - 1) % 26)) + s;
   }
   return s;
+}
+
+export function parseExcelColIndex(letters: string): number {
+  let n = 0;
+  for (let i = 0; i < letters.length; i++) {
+    const code = letters.charCodeAt(i);
+    const upper = code >= 97 ? code - 32 : code;
+    if (upper < 65 || upper > 90) break;
+    n = n * 26 + (upper - 64);
+  }
+  return n - 1;
 }
 
 function isDeclaredNumericDbType(typeName: string): boolean {
@@ -360,4 +393,238 @@ export function bytesToBase64(bytes: Uint8Array): string {
     parts.push(binary);
   }
   return btoa(parts.join(""));
+}
+
+/* ========================= XLSX Reader (for Data Import) ========================= */
+
+export interface ParsedXlsxSheet {
+  name: string;
+  rows: string[][];
+}
+
+function readU16LE(buf: Uint8Array, offset: number): number {
+  return buf[offset] | (buf[offset + 1] << 8);
+}
+
+function readU32LE(buf: Uint8Array, offset: number): number {
+  return (buf[offset] | (buf[offset + 1] << 8) | (buf[offset + 2] << 16) | (buf[offset + 3] << 24)) >>> 0;
+}
+
+async function unpackZipEntries(bytes: Uint8Array): Promise<Map<string, Uint8Array>> {
+  if (bytes.length < 22 || readU32LE(bytes, 0) !== 0x04034b50) {
+    throw new Error("不是有效的 Excel (.xlsx) 文件");
+  }
+  let eocdOffset = -1;
+  const minOffset = Math.max(0, bytes.length - 65_557);
+  for (let i = bytes.length - 22; i >= minOffset; i--) {
+    if (readU32LE(bytes, i) === 0x06054b50) {
+      eocdOffset = i;
+      break;
+    }
+  }
+  if (eocdOffset < 0) throw new Error("XLSX 压缩包目录结构不完整");
+
+  const entryCount = readU16LE(bytes, eocdOffset + 10);
+  const cdOffset = readU32LE(bytes, eocdOffset + 16);
+  const dec = new TextDecoder("utf-8");
+  const files = new Map<string, Uint8Array>();
+
+  let ptr = cdOffset;
+  for (let i = 0; i < entryCount && ptr + 46 <= bytes.length; i++) {
+    if (readU32LE(bytes, ptr) !== 0x02014b50) break;
+    const method = readU16LE(bytes, ptr + 10);
+    const compSize = readU32LE(bytes, ptr + 20);
+    const nameLen = readU16LE(bytes, ptr + 28);
+    const extraLen = readU16LE(bytes, ptr + 30);
+    const commentLen = readU16LE(bytes, ptr + 32);
+    const localOffset = readU32LE(bytes, ptr + 42);
+    const name = dec.decode(bytes.subarray(ptr + 46, ptr + 46 + nameLen)).replace(/^\/+/, "");
+    ptr += 46 + nameLen + extraLen + commentLen;
+
+    if (localOffset + 30 > bytes.length || readU32LE(bytes, localOffset) !== 0x04034b50) continue;
+    const localNameLen = readU16LE(bytes, localOffset + 26);
+    const localExtraLen = readU16LE(bytes, localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    if (dataStart + compSize > bytes.length) continue;
+    const rawSlice = bytes.subarray(dataStart, dataStart + compSize);
+    if (method === 0) {
+      files.set(name, rawSlice);
+    } else if (method === 8) {
+      files.set(name, await inflateRaw(rawSlice));
+    }
+  }
+  return files;
+}
+
+function decodeXmlText(raw: string): string {
+  return raw
+    .replace(/_x([0-9A-Fa-f]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
+    .replace(/&#x([0-9A-Fa-f]+);/g, (_, hex: string) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&#(\d+);/g, (_, dec: string) => String.fromCodePoint(parseInt(dec, 10)))
+    .replace(/&(lt|gt|amp|quot|apos);/g, (_, ent: string) => {
+      switch (ent) {
+        case "lt":
+          return "<";
+        case "gt":
+          return ">";
+        case "quot":
+          return '"';
+        case "apos":
+          return "'";
+        default:
+          return "&";
+      }
+    });
+}
+
+function parseSharedStrings(xml: string): string[] {
+  const out: string[] = [];
+  for (const siMatch of xml.matchAll(/<(?:\w+:)?si\b[^>]*>([\s\S]*?)<\/(?:\w+:)?si>/g)) {
+    // Strip phonetic ruby runs <rPh>...</rPh> before collecting <t> text nodes.
+    const body = siMatch[1].replace(/<(?:\w+:)?rPh\b[^>]*>[\s\S]*?<\/(?:\w+:)?rPh>/g, "");
+    const parts: string[] = [];
+    for (const tMatch of body.matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t>/g)) {
+      parts.push(decodeXmlText(tMatch[1]));
+    }
+    out.push(parts.join(""));
+  }
+  return out;
+}
+
+function parseDateStyleFlags(stylesXml: string): boolean[] {
+  const customDateIds = new Set<number>();
+  for (const m of stylesXml.matchAll(/<(?:\w+:)?numFmt\b([^>]*)\/?>/g)) {
+    const attrs = m[1];
+    const idMatch = /\bnumFmtId="(\d+)"/.exec(attrs);
+    const codeMatch = /\bformatCode="([^"]*)"/.exec(attrs);
+    if (!idMatch || !codeMatch) continue;
+    const cleaned = decodeXmlText(codeMatch[1])
+      .replace(/\[[^\]]*\]/g, "")
+      .replace(/"[^"]*"/g, "")
+      .replace(/\\./g, "");
+    if (/[ymdhis]/i.test(cleaned) && !/[#0?]/.test(cleaned)) {
+      customDateIds.add(Number(idMatch[1]));
+    }
+  }
+  const cellXfsSection = /<(?:\w+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/.exec(stylesXml)?.[1] ?? "";
+  const flags: boolean[] = [];
+  for (const xfMatch of cellXfsSection.matchAll(/<(?:\w+:)?xf\b([^>]*)(?:\/>|>[\s\S]*?<\/(?:\w+:)?xf>)/g)) {
+    const id = Number(/\bnumFmtId="(\d+)"/.exec(xfMatch[1])?.[1] ?? "0");
+    const builtinDate = (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47);
+    flags.push(builtinDate || customDateIds.has(id));
+  }
+  return flags;
+}
+
+function formatExcelSerialDate(serial: number): string {
+  if (!Number.isFinite(serial) || serial < 1 || serial > 2958465) return String(serial);
+  // Excel's 1900 epoch treats 1900-02-29 (serial 60) as existing.
+  const wholeDays = Math.floor(serial);
+  const adjustedDays = wholeDays >= 60 ? wholeDays - 1 : wholeDays;
+  const fracSeconds = Math.round((serial - wholeDays) * 86400);
+  const baseUtc = Date.UTC(1899, 11, 31) + adjustedDays * 86_400_000 + fracSeconds * 1000;
+  const dt = new Date(baseUtc);
+  const p2 = (n: number) => (n < 10 ? `0${n}` : String(n));
+  const datePart = `${dt.getUTCFullYear()}-${p2(dt.getUTCMonth() + 1)}-${p2(dt.getUTCDate())}`;
+  if (fracSeconds === 0) return datePart;
+  return `${datePart} ${p2(dt.getUTCHours())}:${p2(dt.getUTCMinutes())}:${p2(dt.getUTCSeconds())}`;
+}
+
+function parseWorksheetRows(xml: string, sharedStrings: string[], dateStyles: boolean[]): string[][] {
+  const rawRows: string[][] = [];
+  let maxCols = 0;
+  for (const rowMatch of xml.matchAll(/<(?:\w+:)?row\b[^>]*>([\s\S]*?)<\/(?:\w+:)?row>/g)) {
+    const cells: string[] = [];
+    let nextCol = 0;
+    for (const cMatch of rowMatch[1].matchAll(/<(?:\w+:)?c\b([^>]*)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
+      const attrs = cMatch[1];
+      const inner = cMatch[2] ?? "";
+      const refMatch = /\br="([A-Za-z]+)\d+"/.exec(attrs);
+      const colIdx = refMatch ? parseExcelColIndex(refMatch[1]) : nextCol;
+      nextCol = colIdx + 1;
+      const cellType = /\bt="([^"]*)"/.exec(attrs)?.[1] ?? "";
+      const styleIdx = Number(/\bs="(\d+)"/.exec(attrs)?.[1] ?? "-1");
+      let value = "";
+      if (cellType === "inlineStr") {
+        const parts: string[] = [];
+        for (const tMatch of inner.matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t>/g)) {
+          parts.push(decodeXmlText(tMatch[1]));
+        }
+        value = parts.join("");
+      } else {
+        const rawVal = /<(?:\w+:)?v\b[^>]*>([\s\S]*?)<\/(?:\w+:)?v>/.exec(inner)?.[1] ?? "";
+        if (cellType === "s") {
+          value = sharedStrings[Number(rawVal)] ?? "";
+        } else if (cellType === "b") {
+          value = rawVal === "1" || rawVal.toLowerCase() === "true" ? "true" : "false";
+        } else if (cellType === "str" || cellType === "e") {
+          value = decodeXmlText(rawVal);
+        } else if (rawVal !== "") {
+          const num = Number(rawVal);
+          if (styleIdx >= 0 && dateStyles[styleIdx] && Number.isFinite(num)) {
+            value = formatExcelSerialDate(num);
+          } else {
+            value = decodeXmlText(rawVal);
+          }
+        }
+      }
+      while (cells.length <= colIdx) cells.push("");
+      cells[colIdx] = value;
+    }
+    if (cells.some((c) => c.trim() !== "")) {
+      maxCols = Math.max(maxCols, cells.length);
+      rawRows.push(cells);
+    }
+  }
+  return rawRows.map((r) => {
+    if (r.length >= maxCols) return r;
+    const padded = [...r];
+    while (padded.length < maxCols) padded.push("");
+    return padded;
+  });
+}
+
+export async function parseXlsxWorkbook(input: ArrayBuffer | Uint8Array): Promise<ParsedXlsxSheet[]> {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+  const files = await unpackZipEntries(bytes);
+  const dec = new TextDecoder("utf-8");
+  const getXml = (path: string) => {
+    const hit = files.get(path);
+    return hit ? dec.decode(hit) : "";
+  };
+
+  const sharedStrings = files.has("xl/sharedStrings.xml")
+    ? parseSharedStrings(getXml("xl/sharedStrings.xml"))
+    : [];
+  const dateStyles = files.has("xl/styles.xml") ? parseDateStyleFlags(getXml("xl/styles.xml")) : [];
+
+  const relsXml = getXml("xl/_rels/workbook.xml.rels");
+  const relTargets = new Map<string, string>();
+  for (const m of relsXml.matchAll(/<(?:\w+:)?Relationship\b([^>]*)\/?>/g)) {
+    const id = /\bId="([^"]*)"/.exec(m[1])?.[1];
+    const target = /\bTarget="([^"]*)"/.exec(m[1])?.[1];
+    if (id && target) {
+      const normalized = target.startsWith("/") ? target.slice(1) : `xl/${target.replace(/^\.\//, "")}`;
+      relTargets.set(id, normalized);
+    }
+  }
+
+  const wbXml = getXml("xl/workbook.xml");
+  const sheets: ParsedXlsxSheet[] = [];
+  for (const m of wbXml.matchAll(/<(?:\w+:)?sheet\b([^>]*)\/?>/g)) {
+    const name = decodeXmlText(/\bname="([^"]*)"/.exec(m[1])?.[1] ?? "Sheet");
+    const rId = /\br:id="([^"]*)"/.exec(m[1])?.[1] ?? "";
+    const targetPath = relTargets.get(rId) ?? `xl/worksheets/sheet${sheets.length + 1}.xml`;
+    const sheetXml = getXml(targetPath);
+    if (!sheetXml) continue;
+    sheets.push({ name, rows: parseWorksheetRows(sheetXml, sharedStrings, dateStyles) });
+  }
+
+  if (sheets.length === 0 && files.has("xl/worksheets/sheet1.xml")) {
+    sheets.push({
+      name: "Sheet1",
+      rows: parseWorksheetRows(getXml("xl/worksheets/sheet1.xml"), sharedStrings, dateStyles),
+    });
+  }
+  return sheets;
 }

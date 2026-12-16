@@ -146,10 +146,12 @@ try {
     name: "fixture",
     maxRepairs: 0,
     schema: { type: "object", properties: { summary: { type: "string" } }, required: ["summary"], additionalProperties: false },
-  }, config);
+  }, { ...config, instructions: { analysis: "先给结论，再列证据。" } });
   assert.equal(structured.ok, true);
   assert.equal(structured.data.summary, "ok");
   assert.equal(fetches, 0);
+  const structuredCall = calls.find(call => call.cmd === "cloud_model_request" && call.args.call.path === "chat/completions");
+  assert.match(JSON.parse(structuredCall.args.call.body).messages[0].content, /先给结论，再列证据。/);
 
   const before = calls.length;
   const localText = await new Promise((done, fail) => {

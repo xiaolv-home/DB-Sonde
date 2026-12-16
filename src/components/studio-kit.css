@@ -2,7 +2,7 @@
    看板工作台和数据集工作台共用。颜色全走主题 token。 */
 
 /* ── 浮层与菜单 ────────────────────────────────────────────────────── */
-.st-pop { position: fixed; z-index: 1200; display: flex; flex-direction: column; overflow: auto; padding: 4px; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--popover); box-shadow: var(--shadow); color: var(--text); font-size: 13px; animation: sonde-drop var(--dur-1) var(--ease-out); }
+.st-pop { position: fixed; z-index: 1200; display: flex; flex-direction: column; overflow: auto; padding: 4px; border: 1px solid var(--border-2); border-radius: var(--radius); background: var(--popover); box-shadow: var(--shadow); color: var(--text); font-size: 13px; animation: sonde-fade var(--dur-1) var(--ease-out); }
 .st-pop-pad { padding: 6px 8px; }
 .st-menu-scroll { max-height: 300px; overflow: auto; display: flex; flex-direction: column; }
 .st-menu-group { padding: 7px 8px 3px; color: var(--text-3); font-size: 11.5px; font-weight: 600; letter-spacing: .02em; }

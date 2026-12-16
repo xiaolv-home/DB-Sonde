@@ -9,6 +9,7 @@ const deferred = () => { let resolve, reject; const promise = new Promise((yes, 
 try {
   const bundle = join(directory, 'tests.cjs');
   buildSync({ stdin: { contents: `export * from './src/features/ai/aiConfigModel';
+    export * from './src/features/ai/prompt';
     export * from './src/features/ai/aiConfigRepository';
     export * from './src/features/ai/aiRuntime';
     export * from './src/features/ai/modelDiscovery';
@@ -22,6 +23,14 @@ try {
     setItem: (key, value) => { if (failWrite) throw Error('quota secret-key'); values.set(key, value); },
   } });
   const m = createRequire(import.meta.url)(bundle);
+  const instruction = "用 {{dialect}}，先给结论。";
+  const restored = m.restoreAiConfig(m.savedAiConfig({ ...m.defaultAiConfig(), instructions: { chat: instruction } }));
+  const messages = m.buildMessages("postgres", [{ table: "sample", columns: ["value"] }], [], "query", [], "", restored.instructions.chat);
+  assert.match(messages[0].content, /用 PostgreSQL，先给结论/);
+  assert.match(messages[0].content, /sample\(value\)/);
+  assert.match(m.buildInlineMessages("sqlite", [], "review", "SELECT 1", undefined, instruction)[0].content, /用 SQLite/);
+  assert.match(m.buildMessages("postgres", [], [], "query")[0].content, /只写 SELECT/);
+  assert.equal(m.isSavedAiConfig({ instructions: { chat: 12 } }), false);
   const key = 'ai.config';
   const repo = m.createAiConfigRepository({ read: m.readStoredJson, write: m.writeStoredJson });
   // Legacy fields fill defaults, with independently owned nested objects and no readiness replay.

@@ -94,6 +94,20 @@ async fn timeout_sends_kill_for_the_exact_query_id_and_current_user() {
     );
     assert!(handle.cancel("sonde:a' OR 1=1").await.is_err());
 }
+#[tokio::test]
+async fn rejects_oversized_chunked_responses_without_a_content_length() {
+    let (server, handle) = fixture();
+    let worker = std::thread::spawn(move || {
+        let request = server.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+        let payload = std::io::Cursor::new(vec![b'x'; 2048]);
+        let _ = request.respond(tiny_http::Response::new(200.into(), vec![], payload, None, None));
+    });
+    let response = handle.client.get(&handle.url).send().await.unwrap();
+    assert!(response.content_length().is_none());
+    let error = read_response(response, 1024).await.unwrap_err();
+    assert!(error.to_string().contains("超过大小上限"));
+    worker.join().unwrap();
+}
 #[test]
 fn query_deadlines_are_per_call() {
     assert_eq!(
@@ -134,4 +148,29 @@ fn tls_default_ports_preserve_existing_http_profiles_and_accept_ipv6() {
     assert_eq!(endpoint(&config).unwrap(), "http://[::1]:8123/");
     config.host = "user:password@example.com".into();
     assert!(endpoint(&config).is_err());
+}
+
+#[tokio::test]
+async fn editor_displays_admin_rows_and_empty_result_headers() {
+    let (server, handle) = fixture();
+    let worker = std::thread::spawn(move || {
+        for (sql, response) in [
+            ("CHECK TABLE t", r#"{"meta":[{"name":"result","type":"UInt8"}],"data":[{"result":1}]}"#),
+            ("SHOW TABLES LIKE 'no_match'", r#"{"meta":[{"name":"name","type":"String"}],"data":[]}"#),
+        ] {
+            let mut request = server.recv_timeout(Duration::from_secs(3)).unwrap().unwrap();
+            assert!(request.url().contains("default_format=JSON"));
+            let mut body = String::new();
+            request.as_reader().read_to_string(&mut body).unwrap();
+            assert_eq!(body, sql);
+            request.respond(tiny_http::Response::from_string(response)).unwrap();
+        }
+    });
+    let data = super::super::run_query(&handle, "CHECK TABLE t", 3).await.unwrap();
+    assert_eq!(data.columns[0].name, "result");
+    assert_eq!(data.rows, vec![vec![Json::from(1)]]);
+    let empty = super::super::run_query(&handle, "SHOW TABLES LIKE 'no_match'", 3).await.unwrap();
+    assert_eq!(empty.columns[0].name, "name");
+    assert!(empty.rows.is_empty());
+    worker.join().unwrap();
 }

@@ -68,19 +68,6 @@ fn model_path(path: &str) -> AppResult<&str> {
     }
 }
 
-fn config_string(raw: &str, section: &str, field: &str) -> String {
-    serde_json::from_str::<serde_json::Value>(raw)
-        .ok()
-        .and_then(|value| {
-            value
-                .get(section)
-                .and_then(|item| item.get(field))
-                .and_then(|item| item.as_str())
-                .map(str::to_string)
-        })
-        .unwrap_or_default()
-}
-
 /// User-configured local endpoints may live on the LAN. Only the exact saved
 /// base URL is accepted, and the cloud key is never attached.
 fn authorized_local_url(stored_base: &str, requested_base: &str, path: &str) -> AppResult<String> {
@@ -108,8 +95,7 @@ fn authorized_builtin_url(requested_base: &str, path: &str) -> AppResult<String>
     Ok(format!("{base}/{path}"))
 }
 
-/// Where a proxied model call may go, and the secret to attach. Local and
-/// built-in calls get an empty secret.
+/// Where a proxied model call may go, and the secret to attach.
 pub(super) fn resolve_proxy_target(
     config: &str,
     provider: &str,
@@ -118,7 +104,10 @@ pub(super) fn resolve_proxy_target(
 ) -> AppResult<(String, String)> {
     match provider {
         "cloud" => {
-            let target = credentials::cloud_endpoint_from_config(config)?;
+            let target = credentials::model_endpoint_from_config(config, "cloud")?;
+            if target.base_url.is_empty() {
+                return Err(AppError::msg("云端模型尚未配置接口地址"));
+            };
             if target.api_key.is_empty() {
                 return Err(AppError::msg("云端模型尚未配置 API Key"));
             }
@@ -126,12 +115,12 @@ pub(super) fn resolve_proxy_target(
             Ok((url, target.api_key))
         }
         "local" => {
-            let saved = config_string(config, "local", "baseUrl");
-            if saved.trim().is_empty() {
+            let target = credentials::model_endpoint_from_config(config, "local")?;
+            if target.base_url.is_empty() {
                 return Err(AppError::msg("本地模型尚未配置接口地址"));
             }
-            let url = authorized_local_url(&saved, requested_base, path)?;
-            Ok((url, String::new()))
+            let url = authorized_local_url(&target.base_url, requested_base, path)?;
+            Ok((url, target.api_key))
         }
         "builtin" => Ok((authorized_builtin_url(requested_base, path)?, String::new())),
         _ => Err(AppError::msg("不支持的模型来源")),

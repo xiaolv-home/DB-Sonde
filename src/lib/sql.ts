@@ -122,8 +122,18 @@ export function buildColumnUpdate(
   value: unknown,
   where?: string,
 ): string {
+  return buildColumnUpdates(kind, database, schema, table, [{ column, value }], where);
+}
+
+/** Evaluate the filter exactly once, even when assignments change its inputs. */
+export function buildColumnUpdates(
+  kind: DbKind | undefined, database: string | undefined, schema: string | undefined,
+  table: string, assignments: { column: string; value: unknown }[], where?: string,
+): string {
+  if (!assignments.length) throw new Error("没有待更新列");
   const w = assertWhere(where, kind);
-  const set = `SET ${quoteIdent(kind, column)} = ${sqlLiteral(value, kind)}`;
+  const set = "SET " + assignments.map(({ column, value }) =>
+    quoteIdent(kind, column) + " = " + sqlLiteral(value, kind)).join(", ");
   return `UPDATE ${qualifiedTable(kind, database, schema, table)} ${set}${w ? ` WHERE ${w}` : ""}`;
 }
 
@@ -149,11 +159,11 @@ export function buildRowInsert(
   schema: string | undefined,
   table: string,
   columnNames: string[],
-  values: Cell[],
+  values: (Cell | undefined)[],
 ): string | null {
   const entries = columnNames
     .map((name, i) => ({ name, value: values[i] }))
-    .filter((e) => e.value !== null && e.value !== undefined);
+    .filter((e) => e.value !== undefined);
   if (!entries.length) return null;
   const cols = entries.map((e) => quoteIdent(kind, e.name)).join(", ");
   const vals = entries.map((e) => sqlLiteral(e.value, kind)).join(", ");
@@ -163,8 +173,7 @@ export function buildRowInsert(
 /**
  * DELETE for one row, matched by its full primary key —— 或者(表没有主键时)按整行的值。
  *
- * 整行定位时:值是 NULL 的列写 IS NULL;而且只删一行 —— 有两行一模一样时,界面上消失的
- * 是一行,库里也只该少一行。各家「只删一行」的写法不同。
+ * 无主键时必须在可回滚事务中核对影响行数；多条匹配时整笔撤销。
  */
 export function buildRowDelete(
   kind: DbKind | undefined,
@@ -183,37 +192,28 @@ export function buildRowDelete(
   if (!entries.length || missing.length) {
     throw new Error(`删除需要完整的主键值,缺少:${missing.join("、") || "(没有任何主键列)"}`);
   }
-  const clauses = entries.map(([name, value]) => {
-    const column = quoteIdent(kind, name), literal = sqlLiteral(value, kind);
-    const unsafeInteger = typeof value === "string" && /^[+-]?\d+$/.test(value)
-      && (BigInt(value) > 9007199254740991n || BigInt(value) < -9007199254740991n);
-    const exact = (kind === "mysql" || kind === "mariadb") && unsafeInteger
-      ? ` AND CAST(${column} AS CHAR) = ${literal}` : "";
-    return `${column} = ${literal}${exact}`;
-  });
+  const clauses = entries.map(([name, value]) => rowPredicate(kind, name, value));
   return `DELETE FROM ${qualifiedTable(kind, database, schema, table)} WHERE ${clauses.join(" AND ")}`;
+}
+
+/** Use the same exact comparison for deletes and multi-column changes. */
+export function rowPredicate(kind: DbKind | undefined, name: string, value: Cell): string {
+  if (value === undefined) throw new Error("缺少定位值");
+  if (value === null) return quoteIdent(kind, name) + " IS NULL";
+  const column = quoteIdent(kind, name), literal = sqlLiteral(value, kind);
+  const unsafeInteger = typeof value === "string" && /^[+-]?\d+$/.test(value)
+    && (BigInt(value) > 9007199254740991n || BigInt(value) < -9007199254740991n);
+  const exact = (kind === "mysql" || kind === "mariadb") && unsafeInteger
+    ? ` AND CAST(${column} AS CHAR) = ${literal}` : "";
+  return `${column} = ${literal}${exact}`;
 }
 
 function buildWholeRowDelete(kind: DbKind | undefined, table: string, values: Record<string, Cell>): string {
   const entries = Object.entries(values);
   if (!entries.length) throw new Error("这张表没有能用来定位一行的列");
-  const where = entries.map(([name, value]) => {
-    const column = quoteIdent(kind, name);
-    return value === null || value === undefined ? `${column} IS NULL` : `${column} = ${sqlLiteral(value, kind)}`;
-  }).join(" AND ");
-  switch (kind) {
-    case "mysql":
-    case "mariadb":
-      return `DELETE FROM ${table} WHERE ${where} LIMIT 1`;
-    case "postgres":
-      return `DELETE FROM ${table} WHERE ctid = (SELECT ctid FROM ${table} WHERE ${where} LIMIT 1)`;
-    case "oracle":
-      return `DELETE FROM ${table} WHERE ${where} AND ROWNUM = 1`;
-    case "clickhouse":
-      throw new Error("ClickHouse 不支持在表格里删行");
-    default:
-      return `DELETE FROM ${table} WHERE rowid = (SELECT rowid FROM ${table} WHERE ${where} LIMIT 1)`;
-  }
+  const where = entries.map(([name, value]) => rowPredicate(kind, name, value)).join(" AND ");
+  if (kind === "clickhouse") throw new Error("ClickHouse 不支持在表格里删行");
+  return "DELETE FROM " + table + " WHERE " + where;
 }
 
 /**
@@ -238,7 +238,7 @@ export function sqlLiteral(value: unknown, kind?: DbKind): string {
     return String(value);
   }
   if (typeof value === "boolean") return kind === "postgres" ? (value ? "TRUE" : "FALSE") : (value ? "1" : "0");
-  const text = String(value);
+  const text = typeof value === "object" ? JSON.stringify(value) : String(value);
   // MySQL hex text is independent of NO_BACKSLASH_ESCAPES and keeps user input
   // out of SQL syntax. Other backslash-aware engines need explicit escaping.
   if (text.includes("\\") && (kind === "mysql" || kind === "mariadb")) {

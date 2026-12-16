@@ -2,6 +2,10 @@ import { translate, type Language } from "../i18n";
 import type { ColumnInfo, ConnectionConfig, RoutineInfo, TableInfo } from "../types";
 import type { TreeNode } from "./appTypes";
 import { connKey } from "./stateKeys";
+import { orderChildKeys } from "./treePreferences";
+export function folderLabel(language: Language, kind: NonNullable<TreeNode["folderType"]>, count: number): string {
+    return `${translate(language, `folder.${kind}`)} (${count})`;
+}
 export function connectionNode(cfg: ConnectionConfig): TreeNode {
     return {
         key: connKey(cfg.id),
@@ -15,7 +19,7 @@ export function connectionNode(cfg: ConnectionConfig): TreeNode {
         expanded: false,
     };
 }
-export function buildNamespaceChildren(parentKey: string, connId: string, database: string, schema: string, tables: TableInfo[], routines: RoutineInfo[], language: Language): {
+export function buildNamespaceChildren(parentKey: string, connId: string, database: string, schema: string, tables: TableInfo[], routines: RoutineInfo[], language: Language, nodeOrder: Record<string, string[]> = {}): {
     nodes: Record<string, TreeNode>;
     childKeys: string[];
 } {
@@ -66,19 +70,20 @@ export function buildNamespaceChildren(parentKey: string, connId: string, databa
     const childKeys: string[] = [];
     const makeFolder = (kind: "tables" | "views" | "procedures" | "functions", keys: string[]) => {
         const key = `${parentKey}/f:${kind}`;
+        const orderedKeys = orderChildKeys(key, keys, nodeOrder);
         nodes[key] = {
             key,
             kind: "folder",
-            label: `${translate(language, `folder.${kind}`)} (${keys.length})`,
+            label: folderLabel(language, kind, orderedKeys.length),
             connId,
             database,
             schema,
             folderType: kind,
-            childKeys: keys,
-            hasChildren: keys.length > 0,
+            childKeys: orderedKeys,
+            hasChildren: orderedKeys.length > 0,
             loaded: true,
             loading: false,
-            expanded: kind === "tables" && keys.length > 0 && keys.length <= 40,
+            expanded: kind === "tables" && orderedKeys.length > 0 && orderedKeys.length <= 40,
         };
         childKeys.push(key);
     };

@@ -2,6 +2,7 @@ import type { Theme } from "./themes";
 import type { StateCreator } from "zustand";
 import { type Language } from "../i18n";
 import type { CompletionCatalog, ConnectionConfig, ConnectionMeta, EditDraft, QueryExecution, QueryResult, RoutineInfo, TableContext, TableInfo } from "../types";
+import type { ParsedExplainPlan } from "../lib/explainPlan";
 import type { SyntaxTheme } from "./syntaxThemes";
 export type NodeKind = "connection" | "database" | "schema" | "folder" | "table" | "view" | "procedure" | "function" | "column";
 export interface TreeNode {
@@ -45,12 +46,17 @@ export interface QueryTab {
         total: number;
     };
     result?: QueryResult;
+    resultConnection?: ConnectionMeta;
+    rolledBack?: boolean;
     error?: string;
     executions: QueryExecution[];
     activeExecutionIndex: number;
     tableContext?: TableContext;
     readOnly?: boolean;
-    view: "grid" | "chart" | "structure";
+    view: "grid" | "chart" | "structure" | "explain";
+    explainPlan?: ParsedExplainPlan;
+    explaining?: boolean;
+    explainError?: string;
     resultHeight?: number;
     chartX?: string;
     chartY?: string[];
@@ -65,6 +71,8 @@ export interface DatabaseTab {
     title: string;
 }
 export interface TableTab {
+    dataRevision?: number;
+    savingEdits?: boolean;
     kind: "table";
     id: string;
     connId: string;
@@ -86,6 +94,7 @@ export interface DashboardTab {
     title: string;
 }
 export interface PythonTab {
+    running?: boolean;
     kind: "python";
     id: string;
     connId: string; // "" — a python tab has no DB connection; kept for a uniform shape
@@ -145,7 +154,6 @@ export interface AppState {
     connectionsError?: string;
     restoreNotice: Record<string, string>;
     meta: Record<string, ConnectionMeta>;
-    databases: Record<string, string[]>;
     autocommit: Record<string, boolean>;
     catalogs: Record<string, CompletionCatalog>;
     catalogLoading: Record<string, boolean>;
@@ -155,6 +163,9 @@ export interface AppState {
     tabs: WorkspaceTab[];
     savedQueries: SavedQuery[];
     dirtyTabs: Record<string, boolean>;
+    renamePythonFile: (path: string, file: { path: string; name: string }) => void;
+    publishTableInfo: (id: string, expected: TableInfo | undefined, fresh: TableInfo) => void;
+    setTabTask: (id: string, active: boolean) => void;
     setTabDirty: (id: string, dirty: boolean) => void;
     /** 等用户确认「丢弃并关闭」的标签,按请求顺序排队;由 TabCloseConfirm 逐个问。 */
     closeRequests: string[];
@@ -205,7 +216,7 @@ export interface AppState {
     reorderConnections: (fromId: string, toId: string) => void;
     reorderChild: (parentKey: string, fromKey: string, toKey: string) => void;
     loadChildren: (key: string) => Promise<void>;
-    refreshNode: (key: string) => Promise<void>;
+    refreshNode: (key: string, options?: { silent?: boolean; deep?: boolean }) => Promise<void>;
     afterObjectDrop: (node: TreeNode) => Promise<void>;
     loadCatalog: (connId: string, database?: string, force?: boolean) => Promise<void>;
     openQueryTab: (options: OpenQueryOptions) => string;
@@ -217,7 +228,7 @@ export interface AppState {
     openAnalysisTab: () => string;
     updateDashboardTab: (tabId: string, patch: Partial<Pick<DashboardTab, "documentId" | "title">>) => void;
     openDatabaseTab: (node: TreeNode) => Promise<void>;
-    openTableInspector: (node: TreeNode) => void;
+    openTableInspector: (node: TreeNode, options?: { refresh?: boolean }) => void;
     openRoutineTab: (node: TreeNode) => void;
     openTableTab: (node: TreeNode) => Promise<void>;
     setActiveTab: (id: string) => void;
@@ -225,11 +236,12 @@ export interface AppState {
     updateSql: (tabId: string, sql: string) => void;
     updateSelection: (tabId: string, sql: string) => void;
     runTab: (tabId: string) => Promise<void>;
+    explainTab: (tabId: string) => Promise<void>;
     /** 停止正在跑的查询:能取消的库让数据库取消,其余停止等待;剩下的语句不再执行。 */
     stopTab: (tabId: string) => Promise<void>;
     selectExecution: (tabId: string, index: number) => void;
     saveResultEdits: (tabId: string, edits: EditDraft[]) => Promise<void>;
-    setTabView: (tabId: string, view: "grid" | "chart" | "structure") => void;
+    setTabView: (tabId: string, view: "grid" | "chart" | "structure" | "explain") => void;
     setChart: (tabId: string, patch: {
         chartX?: string;
         chartY?: string[];

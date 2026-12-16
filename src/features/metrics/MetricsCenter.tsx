@@ -19,7 +19,7 @@ import {
 import { useMetrics, type Metric, type MetricType } from "./metricsStore";
 import { defaultMetricScope, planSourceTables } from "./queryPlan";
 import { compileMetric } from "./metricSql";
-import { editorTheme, highlight } from "../../components/SqlEditor";
+import { editorTheme, highlight } from "../../components/codeEditorTheme";
 import { useApp } from "../../store/appStore";
 import { useAi } from "../ai/aiStore";
 import { api } from "../../lib/api";

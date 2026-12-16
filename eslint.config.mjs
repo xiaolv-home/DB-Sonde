@@ -1,23 +1,7 @@
 import hooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
-/* 只开 react-hooks 这两条规则,不开别的。
- *
- * 这个项目的质量防线是 scripts/test-*.mjs 里的定向守卫 —— 每一条钉的是一类
- * 真出过事的错误,而不是风格。那套做法很好用,所以这儿不引进一整套风格规则
- * 来跟它抢地盘(几百条缩进和引号的警告只会把真问题埋掉)。
- *
- * 但 hook 依赖是守卫脚本做不到的一类:要判断一个 effect 漏没漏依赖,得有
- * 完整的作用域分析,正则扫不出来。而漏依赖的后果恰恰最难查 —— 闭包捕获了
- * 第一次渲染时的值,界面上什么都不报,只是"改了没生效"。
- *
- * 项目里本来有 15 处 `// eslint-disable-next-line react-hooks/exhaustive-deps`,
- * 而**根本没装 eslint** —— 那些注释在装样子。现在它们要么真的在压一条规则,
- * 要么被 reportUnusedDisableDirectives 报出来。
- *
- * exhaustive-deps 设成 error 而不是 warn:故意为之的地方必须写明理由,
- * 不写就过不了 `npm run build`。warn 等于没人看。
- */
+// 新增规则仅拦截确定性代码错误。业务约束由 scripts/test-*.mjs 的回归测试覆盖。
 export default [
   // 构建产物和第三方源码不归我们管
   { ignores: ["dist/**", ".vite-cache/**", "src-tauri/target/**", "src-tauri/third_party/**"] },
@@ -33,6 +17,10 @@ export default [
       reportUnusedDisableDirectives: "error",
     },
     rules: {
+      "no-dupe-keys": "error",
+      "no-unreachable": "error",
+      "no-const-assign": "error",
+      "eqeqeq": ["error", "always", { null: "ignore" }],
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
     },

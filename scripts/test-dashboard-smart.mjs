@@ -53,6 +53,15 @@ table = m.addToShelf(m.removeFromShelf(table, 'rows', 1, dataset), 'columns', 'r
 assert.deepEqual(m.shelfItems(table, 'rows'), ['store']);
 assert.deepEqual(m.shelfItems(table, 'columns'), ['region']);
 assert.equal(table.options.table.layout, 'pivot');
+{
+  let cross = w('table');
+  for (const axis of ['rows', 'columns']) {
+    for (let i = 0; i < 4; i++) cross = m.addToShelf(cross, axis, axis + i, dataset);
+    assert.equal(m.addToShelf(cross, axis, 'extra', dataset), cross, '满了不能无提示地挤掉之前的字段');
+  }
+  const reopened = m.normalizeDashboard(JSON.parse(JSON.stringify({ schemaVersion: 3, id: 'pivot', widgets: [cross] }))).widgets[0];
+  for (const axis of ['rows', 'columns']) assert.deepEqual(m.shelfItems(reopened, axis), m.shelfItems(cross, axis));
+}
 
 // 换类型:字段跟过去;折线图让时间当横轴
 let mixed = m.addToShelf(m.addToShelf(w('bar'), 'dimensions', 'store', dataset), 'series', 'sale_date', dataset);

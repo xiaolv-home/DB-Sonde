@@ -25,6 +25,11 @@ for (const file of [...files, join(root, 'features/dashboard/export/standalone.r
   const at = bytes.findIndex((b) => b < 9 || (b > 13 && b < 32));
   assert(at < 0, `${relative(root, file)} 第 ${at} 字节是裸控制字符(0x${bytes[at]?.toString(16)}),写成转义 \\u00xx —— 否则这个文件搜不着`);
 }
+for (const file of files.filter(file => relative(root, file).startsWith('components/'))) {
+  const text = readFileSync(file, 'utf8');
+  assert(!/\buseApp\.setState\s*\(/.test(text), relative(root, file) + ' must use store actions');
+  assert(!text.includes('@tauri-apps/api/core'), relative(root, file) + ' must use typed commands');
+}
 const graph = new Map();
 /* tauri-plugin-dialog 把 window.confirm 换成了 async 函数:返回 Promise,恒为真。
    `if (!window.confirm(...)) return` 于是永远放行 —— 弹框还在,动作已经做完了。用 useConfirm / 应用内确认框。 */
@@ -62,7 +67,7 @@ for (const [file, imports] of graph) {
     assert(!imports.some(path => path.includes('/features/') || path.includes('/components/')), `${relative(root, file)} imports an optional feature`);
   }
 }
-for (const module of ['lib/queryGate.ts', 'features/dashboard/queryRuntime.ts', 'features/dashboard/datasetSql.ts', 'features/agent/tools/dataToolRuntime.ts', 'features/agent/tools/toolRegistry.ts', 'features/agent/previewData.ts', 'features/agent/model/httpRetry.ts', 'features/agent/questionPlanning.ts', 'features/agent/evidenceExploration.ts', 'features/agent/analysisCatalog.ts', 'features/agent/queryPlanModel.ts', 'features/agent/designUnits.ts', 'features/agent/factCalculator.ts', 'features/agent/nodes/dataNodes.ts', 'features/agent/nodes/layoutDesigner.ts', 'features/agent/nodes/analysisNode.ts', 'features/agent/nodes/dashboardReviewer.ts', 'features/agent/nodes/dashboardCompiler.ts', 'features/agent/nodes/observations.ts', 'features/agent/analysisDraft.ts', 'features/agent/analysisRuntime.ts', 'features/agent/analysisWorkflow.ts', 'features/agent/analysisGraph.ts', 'features/agent/graph.ts', 'features/ai/aiConfigModel.ts', 'features/ai/aiRuntime.ts', 'features/ai/modelDiscovery.ts', 'features/agent/model/modelRouting.ts', 'features/agent/model/analysisModels.ts', 'lib/requestScope.ts', 'lib/queryResultView.ts', 'lib/queryExecution.ts', 'features/metrics/catalogModel.ts', 'features/ai/providers/requestPolicy.ts']) {
+for (const module of ['lib/rowPages.ts', 'lib/tableWrite.ts', 'lib/decimalAggregate.ts', 'store/tableMetadata.ts', 'lib/queryGate.ts', 'features/dashboard/queryRuntime.ts', 'features/dashboard/datasetSql.ts', 'features/agent/tools/dataToolRuntime.ts', 'features/agent/tools/toolRegistry.ts', 'features/agent/previewData.ts', 'features/agent/model/httpRetry.ts', 'features/agent/questionPlanning.ts', 'features/agent/evidenceExploration.ts', 'features/agent/analysisCatalog.ts', 'features/agent/queryPlanModel.ts', 'features/agent/designUnits.ts', 'features/agent/factCalculator.ts', 'features/agent/nodes/dataNodes.ts', 'features/agent/nodes/layoutDesigner.ts', 'features/agent/nodes/analysisNode.ts', 'features/agent/nodes/dashboardReviewer.ts', 'features/agent/nodes/dashboardCompiler.ts', 'features/agent/nodes/observations.ts', 'features/agent/analysisDraft.ts', 'features/agent/analysisRuntime.ts', 'features/agent/analysisWorkflow.ts', 'features/agent/analysisGraph.ts', 'features/agent/graph.ts', 'features/ai/aiConfigModel.ts', 'features/ai/aiRuntime.ts', 'features/ai/modelDiscovery.ts', 'features/agent/model/modelRouting.ts', 'features/agent/model/analysisModels.ts', 'lib/requestScope.ts', 'lib/queryResultView.ts', 'lib/queryExecution.ts', 'features/metrics/catalogModel.ts', 'features/ai/providers/requestPolicy.ts']) {
   const dependencies = new Set();
   function collect(file) { for (const next of graph.get(file) ?? []) if (!dependencies.has(next)) { dependencies.add(next); collect(next); } }
   collect(join(root, module));
@@ -74,20 +79,13 @@ for (const module of ['features/agent/analysisStore.ts', 'features/agent/analysi
   assert(!/\blocalStorage\b/.test(readFileSync(join(root, module), 'utf8')), `${module} bypasses the persistence boundary`);
 }
 
-/* 「切一下面画面就闪一下」:进场动画挂在了一块会被反复重建的容器上。
-   六个资产中心以前各渲染一整套外壳(遮罩 + 面板 + 侧栏),于是换一个面 = 整块浮层
-   拆掉重建,motion.css 里的 sonde-fade / sonde-slide-left 每次从头播一遍;那条本该
-   从上一项滑到下一项的玻璃胶囊也跟着重生,滑动变成了瞬移。
-   外壳必须只此一套、跨面存活:带进场动画的那几个 class 只许长在外壳组件里,
-   中心那一侧(AssetShell 的 default export)只管把内容投进去。 */
+/* The shared asset shell owns the single fade. Switching centers must not
+   remount the overlay, move the panel, or restart the entrance. */
 const motionCss = readFileSync(resolve('src/motion.css'), 'utf8');
 const shellFile = join(root, 'features/assets/AssetShell.tsx');
 const shellText = readFileSync(shellFile, 'utf8');
-for (const cls of ['asset-overlay', 'asset-panel']) {
-  // 先确认这条守卫守的东西还在 —— 动画要是哪天去掉了,下面那句就成了空转
-  assert(new RegExp(`\\.${cls}[^{]*\\{[^}]*animation:`).test(motionCss),
-    `motion.css 不再给 .${cls} 加进场动画了,这条守卫该跟着改`);
-}
+assert(/\.asset-overlay[^{}]*\{[^}]*animation:\s*sonde-fade/.test(motionCss), '资产浮层应沿用统一的淡入反馈');
+assert(!/\.asset-panel[^{}]*\{[^}]*animation:/.test(motionCss), '资产面板不应另加位移动画');
 const shellSource = ts.createSourceFile(shellFile, shellText, ts.ScriptTarget.Latest, true);
 const perSection = shellSource.statements.find(node => ts.isFunctionDeclaration(node)
   && node.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword));
@@ -95,7 +93,7 @@ assert(perSection, 'AssetShell.tsx 没有 default export');
 for (const cls of ['asset-overlay', 'asset-panel', 'asset-rail']) {
   assert(!perSection.getText().includes(cls),
     `AssetShell 的 default export 又把 .${cls} 画出来了 —— 那是每个中心各渲染一次的,`
-    + '外壳会跟着每次切面重建,进场动画又要闪、胶囊又要瞬移');
+    + '外壳会跟着每次切面重建,进场动画会重复播放');
   const elsewhere = files.filter(file => file !== shellFile && readFileSync(file, 'utf8').includes(cls));
   assert.equal(elsewhere.length, 0, `.${cls} 还出现在 ${elsewhere.map(f => relative(root, f)).join(', ')} —— 外壳只此一套`);
 }

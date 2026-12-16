@@ -13,102 +13,89 @@
   outline: none;
 }
 
-/* ---------- query tabs ---------- */
+/* Connected tabs share the same baseline as the sidebar sections. */
 .tabbar {
-  height: 38px;
-  flex: 0 0 38px;
+  height: var(--chrome-tab-height);
+  flex: 0 0 var(--chrome-tab-height);
   display: flex;
   align-items: stretch;
-  background: var(--header);
-  border-bottom: 1px solid var(--border);
+  background: var(--rail);
+  box-shadow: inset 0 -1px var(--divider);
   overflow-x: auto;
   overflow-y: hidden;
+  overscroll-behavior-x: contain;
 }
-.tabbar::-webkit-scrollbar {
-  height: 0;
-}
-/* 轨道:.tabbar 负责滚动,它负责定位。宽度跟着内容走,但至少撑满一行,
-   这样鼠标划到空白处也还在轨道上(胶囊会回到选中项,而不是卡在半路)。 */
-.tabbar-track {
-  display: flex;
-  align-items: stretch;
-  width: max-content;
-  min-width: 100%;
-}
-
-/* 标签本身不再画背景和分隔线 —— 那两样是方块感的来源。
-   选中和悬停的底都交给后面那块玻璃胶囊,这儿只管文字颜色。
-   margin 把它自己缩进去一圈,胶囊正好贴着它的盒子,读起来就是个胶囊而不是整条色块。 */
+.tabbar::-webkit-scrollbar { height: 0; }
+.tabbar-track { display: flex; align-items: stretch; width: max-content; min-width: 100%; padding: 4px 5px 0; gap: 2px; }
 .qtab {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 20px;
+  transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease);
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  width: max-content;
+  max-width: min(288px, 48vw);
+  padding: 0 5px 0 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  color: var(--text-2);
+}
+.qtab:hover { background: var(--surface-2); color: var(--text); }
+.qtab.active {
+  background: var(--surface);
+  border-color: var(--divider);
+  border-bottom-color: var(--surface);
+  color: var(--text);
+}
+.qt-main {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 5px 2px;
-  padding: 0 8px 0 12px;
-  border-radius: 999px;
-  cursor: default;
-  color: var(--text-2);
-  max-width: 220px;
+  align-self: stretch;
+  min-width: 0;
+  width: max-content;
+  max-width: 100%;
   position: relative;
-  z-index: 1;                 /* 压在胶囊上面 */
-  transition: color var(--dur-1) var(--ease);
+  padding: 0 13px 0 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: default;
 }
-.qtab:first-child {
-  margin-left: 6px;
-}
-.qtab:hover {
-  color: var(--text);
-}
-.qtab.active {
-  color: var(--text);
-}
-.qtab .qt-title {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 15.5px;
-}
-.qtab .qt-conn {
-  font-size: 13px;
-  color: var(--text-3);
-}
-.qtab .qt-close {
+.qt-main > svg { flex: none; margin-inline-end: 7px; }
+.qt-main:focus-visible, .new-tab:focus-visible { outline-offset: -3px; }
+.qt-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--size-ui); }
+/* 激活和保存时不改变字宽,未保存圆点使用标题旁预留的位置。 */
+.qtab .qt-title { font-weight: 550; }
+.qtab.active .qt-title { color: var(--accent); }
+.qtab .qt-rename { margin-left: 8px; }
+.qt-close, .new-tab {
+  display: grid;
+  place-items: center;
   padding: 0;
   border: 0;
   background: transparent;
-  flex: 0 0 18px;
-  cursor: default;
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
-  display: grid;
-  place-items: center;
   color: var(--text-3);
-}
-.qtab .qt-close:hover {
-  background: var(--surface-3);
-  color: var(--text);
-}
-.new-tab {
-  padding: 0;
-  border: 0;
-  background: transparent;
-  flex: 0 0 36px;
   cursor: default;
-  display: grid;
-  place-items: center;
-  width: 36px;
-  color: var(--text-3);
-  border-right: 1px solid var(--border);
 }
-.new-tab:hover {
-  background: var(--surface-2);
-  color: var(--text);
+.qt-close {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-sm);
+  opacity: 0;
 }
+.qtab:is(:hover, :focus-within, .active) .qt-close { opacity: 1; }
+.qt-close:hover { background: var(--surface-3); color: var(--text); }
+.new-tab { align-self: center; flex: 0 0 28px; height: 28px; border-radius: var(--radius-sm); }
+.new-tab:hover { background: var(--surface-2); color: var(--text); }
 
 /* Workspace pages retain local edits while inactive. */
 .workspace-pane { flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
-.tab-unsaved { color: var(--amber); font-size: 10px; }
+.qtab .tab-unsaved { position: absolute; right: 2px; top: calc(50% - 2.5px); width: 5px; height: 5px; border-radius: 50%; background: var(--amber); }
+
+.el-row .tab-unsaved { color: var(--amber); font-size: 10px; }
 
 /* 侧栏文件行里的内联改名输入框 */
 .sq-rename {
@@ -135,7 +122,7 @@
   max-width: 420px;
   padding: 32px 36px 28px;
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius);
   background: var(--surface);
   box-shadow: var(--shadow-sm);
   text-align: center;
@@ -146,7 +133,7 @@
   width: 44px;
   height: 44px;
   margin-bottom: 6px;
-  border-radius: 12px;
+  border-radius: var(--radius-sm);
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
@@ -164,18 +151,16 @@
 /* Opening is local to the content pane. A quick connection never shows a spinner;
    a visible loader stays through metadata loading, then crossfades once. */
 .workspace-opening { position: relative; flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; background: var(--bg); }
-.workspace-opening-page { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; opacity: 1; transition: opacity 240ms ease-out; }
+.workspace-opening-page { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; opacity: 1; transition: opacity var(--dur-2) var(--ease); }
 .workspace-opening-page.is-covered { opacity: 0; }
-.workspace-opening-cover { position: absolute; inset: 0; display: grid; place-items: center; background: var(--bg); pointer-events: none; opacity: 1; transition: opacity 240ms ease-out; }
+.workspace-opening-cover { position: absolute; inset: 0; display: grid; place-items: center; background: var(--bg); pointer-events: none; opacity: 1; transition: opacity var(--dur-2) var(--ease); }
 .workspace-opening-cover.leaving { opacity: 0; }
-.workspace-opening-message { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 360px; padding: 24px; text-align: center; color: var(--text-3); opacity: 1; transition: opacity 200ms ease-out; }
+.workspace-opening-message { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 360px; padding: 24px; text-align: center; color: var(--text-3); opacity: 1; transition: opacity var(--dur-2) var(--ease); }
 .workspace-opening-cover.waiting .workspace-opening-message { opacity: 0; }
 .workspace-opening-message > svg { color: var(--text-2); margin-bottom: 4px; }
 .workspace-opening-message strong { font-size: 14px; font-weight: 500; color: var(--text-2); }
 .workspace-opening-message span { font-size: 12px; overflow-wrap: anywhere; }
-.workspace-opening-line { width: 88px; height: 2px; margin-top: 6px; border-radius: 2px; background: var(--accent); animation: workspace-opening-breathe 1.6s ease-in-out infinite alternate; }
-@keyframes workspace-opening-breathe { from { opacity: .25; } to { opacity: .7; } }
+.workspace-opening-line { width: 56px; height: 2px; margin-top: 4px; background: var(--accent-border); }
 @media (prefers-reduced-motion: reduce) {
   .workspace-opening-page, .workspace-opening-cover, .workspace-opening-message { transition: none; }
-  .workspace-opening-line { animation: none; opacity: .5; }
 }

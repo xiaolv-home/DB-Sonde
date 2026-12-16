@@ -1,12 +1,16 @@
 import {
   Check,
   Database,
+  Gauge,
+  History,
   Loader2,
   Play,
+  RefreshCw,
   RotateCcw,
   Save
 } from "lucide-react";
-import { useState } from "react";
+import { lazy, Suspense, useCallback, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 import AiInline from "../features/ai/AiInline";
 import EditorContextMenu from "../features/ai/EditorContextMenu";
 import type { InlineAction } from "../features/ai/prompt";
@@ -15,8 +19,11 @@ import { useI18n } from "../hooks/useI18n";
 import { DATABASE_CAPABILITIES } from "../lib/databaseDialect";
 import { catalogKey, useApp } from "../store/appStore";
 import type { QueryTab } from "../store/appTypes";
+import { connKey } from "../store/stateKeys";
 import QueryResults from "./QueryResults";
 import SqlEditor, { type EditorAiContext } from "./SqlEditor";
+
+const QueryHistoryDialog = lazy(() => import("./QueryHistoryDialog"));
 
 /** 工具栏上的执行 / 停止 / 保存按下时不抢编辑器的焦点:选区和光标原地不动,
  *  执行完接着点编辑器、按 ⌘↩ 都不用先「找回焦点」(WebKit 找回焦点时会滚回旧选区,见 editorClickGuard)。 */
@@ -25,10 +32,13 @@ const keepEditorFocus = (e: React.MouseEvent) => e.preventDefault();
 export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
   const { t } = useI18n();
   const tabId = tab.id;
+  // CodeMirror 会在 onChange 的引用变化时重新配置全部扩展。
+  const updateSql = useCallback((sql: string) => useApp.getState().updateSql(tabId, sql), [tabId]);
   const resultHeight = useApp(s => { const current = s.tabs.find(t => t.id === tabId); return current?.kind === "query" ? current.resultHeight ?? s.resultHeight : s.resultHeight; });
   const resultCollapsed = useApp(s => s.resultCollapsed);
   const connKind = useApp((s) => (tab ? s.meta[tab.connId]?.kind : undefined));
   const connected = useApp((s) => (tab ? !!s.meta[tab.connId] : false));
+  const resultDirty = useApp(s => !!s.dirtyTabs[tabId]);
   const autoCommit = useApp((s) => (tab ? s.autocommit[tab.connId] ?? true : true));
   const key = tab ? catalogKey(tab.connId, tab.database) : "";
   const catalog = useApp((s) => (key ? s.catalogs[key] : undefined));
@@ -36,7 +46,12 @@ export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
   const hasMultiDb = useApp((s) => (tab ? !!s.meta[tab.connId]?.hasMultipleDatabases : false));
   // 以后端连上时探明的为准;老版本后端没这个字段时退回按引擎类型的默认
   const manualTx = useApp((s) => (tab ? s.meta[tab.connId]?.manualTransactions : undefined));
-  const databases = useApp((s) => (tab ? s.databases[tab.connId] : undefined));
+  const connectionKey = connKey(tab.connId);
+  const databases = useApp(useShallow(s => (s.nodes[connectionKey]?.childKeys ?? []).flatMap(key => {
+    const db = s.nodes[key]?.database;
+    return db ? [db] : [];
+  })));
+  const databasesLoading = useApp(s => !!s.nodes[connectionKey]?.loading);
   const language = useApp((s) => s.language);
 
   // 分隔条在结果区上方:往上拖(delta 为负)结果区变高
@@ -50,6 +65,7 @@ export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
   });
   const [menuCtx, setMenuCtx] = useState<EditorAiContext | null>(null);
   const [aiCtx, setAiCtx] = useState<{ ctx: EditorAiContext; action: InlineAction | "ask"; } | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   return (
     <div className="main">
@@ -67,48 +83,64 @@ export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
               className="btn primary sm"
               onMouseDown={keepEditorFocus}
               onClick={() => useApp.getState().runTab(tab.id)}
-              disabled={tab.savingEdits || !connected}
+              disabled={tab.explaining || tab.savingEdits || !connected}
               title={t("query.runTitle")}
             >
               <Play size={14} />
               {tab.selectedSql?.trim() ? t("query.runSelection") : t("query.run")}
             </button>
           )}
+          <button
+            className="btn sm"
+            title={t("query.explainTitle")}
+            onMouseDown={keepEditorFocus}
+            disabled={tab.running || tab.explaining || tab.savingEdits || !connected}
+            onClick={() => void useApp.getState().explainTab(tab.id)}
+          >
+            {tab.explaining ? <Loader2 size={14} className="spin" /> : <Gauge size={14} />}
+            {t("query.explain")}
+          </button>
           <button className="btn sm" title="保存 SQL 脚本 (⌘S / Ctrl+S)" onMouseDown={keepEditorFocus} onClick={() => useApp.getState().saveTab(tab.id)}><Save size={14} />保存</button>
+          <button
+            className="btn sm"
+            title={t("query.historyTitle")}
+            onMouseDown={keepEditorFocus}
+            onClick={() => setHistoryOpen(true)}
+          >
+            <History size={14} /> {t("query.history")}
+          </button>
           <span className="conn-pill">
             <span className="dot" style={{ background: connected ? "var(--green)" : "var(--text-3)" }} />
-            {tab.connName}
+            <span className="conn-pill-name" title={tab.connName}>{tab.connName}</span>
           </span>
-          {connected && hasMultiDb && (databases?.length ?? 0) > 0 && (
-            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-              <Database size={13} style={{ color: "var(--text-3)", flex: "0 0 auto" }} />
+          {connected && hasMultiDb && (
+            <span className="editor-database">
+              <Database size={13} />
               <select
                 className="db-picker"
                 value={tab.database ?? ""}
-                disabled={!autoCommit || tab.running || tab.savingEdits}
+                disabled={!autoCommit || tab.running || tab.explaining || tab.savingEdits || resultDirty}
                 onChange={(e) => useApp.getState().setTabDatabase(tab.id, e.target.value)}
                 title={language === "en" ? "Active database" : "当前数据库"}
-                style={{
-                  height: 26,
-                  maxWidth: 180,
-                  borderRadius: 7,
-                  border: "1px solid var(--border-2)",
-                  background: "var(--surface-2)",
-                  color: "var(--text)",
-                  fontSize: 12,
-                  padding: "0 6px",
-                  cursor: "default",
-                }}
               >
-                {!tab.database && (
-                  <option value="">{language === "en" ? "Select database…" : "选择数据库…"}</option>
-                )}
-                {databases!.map((db) => (
+                <option value="" disabled>{language === "en" ? "Select database…" : "选择数据库…"}</option>
+                {tab.database && !databases.includes(tab.database) && <option value={tab.database}>{tab.database}</option>}
+                {databases.map((db) => (
                   <option key={db} value={db}>
                     {db}
                   </option>
                 ))}
               </select>
+              <button
+                className="icon-btn"
+                title={t("query.refreshDatabases")}
+                aria-label={t("query.refreshDatabases")}
+                disabled={databasesLoading}
+                onMouseDown={keepEditorFocus}
+                onClick={() => void useApp.getState().refreshNode(connectionKey)}
+              >
+                <RefreshCw size={13} className={databasesLoading ? "spin" : undefined} />
+              </button>
             </span>
           )}
           {!connected && (
@@ -154,7 +186,7 @@ export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
           value={tab.sql}
           kind={connKind}
           catalog={catalog}
-          onChange={(v) => useApp.getState().updateSql(tab.id, v)}
+          onChange={updateSql}
           onSelectionChange={(sql) => useApp.getState().updateSelection(tab.id, sql)}
           onRun={() => useApp.getState().runTab(tab.id)}
           onAiInvoke={setMenuCtx}
@@ -165,9 +197,20 @@ export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
         <EditorContextMenu
           ctx={menuCtx}
           onRunSelection={() => useApp.getState().runTab(tab.id)}
+          onExplain={() => void useApp.getState().explainTab(tab.id)}
           onAiAction={(action) => setAiCtx({ ctx: menuCtx, action })}
           onClose={() => setMenuCtx(null)}
         />
+      )}
+
+      {historyOpen && (
+        <Suspense fallback={null}>
+          <QueryHistoryDialog
+            currentConnId={tab.connId}
+            currentTabId={tab.id}
+            onClose={() => setHistoryOpen(false)}
+          />
+        </Suspense>
       )}
 
       {aiCtx && (
@@ -185,7 +228,7 @@ export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
       )}
 
       <div
-        className={`resizer-y ${resizer.active ? "active" : ""}`}
+        className={`resizer-y sql-result-resizer ${resizer.active ? "active" : ""}`}
         onPointerDown={resizer.onPointerDown}
         onDoubleClick={() => useApp.getState().setResultCollapsed(!resultCollapsed)}
         title="拖动调整结果区高度,双击收起/展开"

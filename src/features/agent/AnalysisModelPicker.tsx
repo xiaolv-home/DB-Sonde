@@ -14,7 +14,7 @@ export default function AnalysisModelPicker({ choice, wantsDashboard, onChange }
   const selected = analysisModelConfig(config, choice);
   const discovery = useModelDiscovery(choice ? {
     provider: choice.provider, baseUrl: config[choice.provider].baseUrl,
-    apiKey: choice.provider === "cloud" ? config.cloud.apiKey : undefined,
+    apiKey: choice.provider === "builtin" ? undefined : config[choice.provider].apiKey,
   } : null);
   const error = discovery.error ?? (discovery.loaded && !discovery.models.length ? "服务没有返回模型清单，可以直接填写模型名称。" : null);
   return <div className="an-model-picker">

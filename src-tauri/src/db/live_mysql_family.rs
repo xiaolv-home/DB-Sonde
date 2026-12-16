@@ -63,6 +63,14 @@ async fn live_mysql_family_everyday_operations() {
     rep.step("COUNT", q(run_query(&pool, &format!("SELECT COUNT(*) AS n FROM {t}"), None).await), rows_of);
     rep.step("空结果也要有列", q(run_query(&pool, &format!("SELECT id, name FROM {t} WHERE 1 = 0"), None).await), |r| format!("列 {:?}", r.columns.iter().map(|c| c.name.clone()).collect::<Vec<_>>()));
     rep.step("SHOW DATABASES", q(run_query(&pool, "SHOW DATABASES", None).await), |r| format!("{} 行", r.rows.len()));
+    if !doris {
+        rep.step("CHECK TABLE returns its status grid", q(run_query(&pool, &format!("CHECK TABLE {t}"), None).await)
+            .and_then(|result| if result.columns.len() == 4 && !result.rows.is_empty() {
+                Ok(result)
+            } else {
+                Err("CHECK TABLE result was discarded".into())
+            }), rows_of);
+    }
     rep.step("SHOW CREATE TABLE", q(run_query(&pool, &format!("SHOW CREATE TABLE {t}"), None).await), |r| format!("{} 行", r.rows.len()));
     rep.step("DESC", q(run_query(&pool, &format!("DESC {t}"), None).await), |r| format!("{} 行", r.rows.len()));
     rep.step("EXPLAIN", q(run_query(&pool, &format!("EXPLAIN SELECT * FROM {t}"), None).await), |r| format!("{} 行", r.rows.len()));
@@ -103,6 +111,17 @@ async fn live_mysql_family_everyday_operations() {
     rep.step("拒绝事务后连接没被弄坏", q(run_query(&pool, &format!("SELECT COUNT(*) FROM {t}"), None).await), rows_of);
     rep.step("带停止标记的语句", q(run_query(&pool, &format!("/* sonde:qlive-1 */ SELECT COUNT(*) FROM {t}"), None).await), rows_of);
     rep.step("停止(按标记找正在跑的语句)", super::cancel_marked_query(&pool, "sonde:qlive-404").await.map_err(|e| e.to_string()), |n| format!("取消了 {n} 条"));
+    if !doris && super::supports_session_tx(&pool) {
+        let before = run_query(&pool, &format!("SELECT id, name FROM {t} ORDER BY id"), None).await.unwrap().rows;
+        assert!(!before.is_empty());
+        let failure = run_statements(&pool, &[
+            format!("DELETE FROM {t}"),
+            format!("INSERT INTO {t} (nonexistent_import_column) VALUES ('bad')"),
+        ], &[]).await;
+        assert!(failure.is_err(), "目标列不存在时必须报错");
+        let after = run_query(&pool, &format!("SELECT id, name FROM {t} ORDER BY id"), None).await.unwrap().rows;
+        assert_eq!(before, after, "导入中途失败，清空表也必须回滚");
+    }
     // ── 表结构页:双击改注释 / 数据类型 ──
     {
         use super::alter_column::{apply, plan, Change, TableRef};

@@ -124,8 +124,8 @@ pub fn py_read_file(path: String) -> Result<String, String> {
 // 在线程池里跑,不占界面线程(同步命令默认在主线程执行,跑多久界面就卡多久)
 #[tauri::command(async)]
 pub fn py_write_file(path: String, content: String) -> Result<(), String> {
-    use std::io::Write;
-    workspace_file(Path::new(&path), true)?.write_all(content.as_bytes()).map_err(|e| format!("写入失败:{e}"))
+    let target = workspace_path(Path::new(&path))?;
+    crate::persistence::write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入失败:{e}"))
 }
 
 /// Create a new .py file (auto-suffixed if the name is taken). Returns its path.
