@@ -1,5 +1,6 @@
 // Synthetic UI only. WKWebView uses non-persistent storage; no database is opened.
 import React, { useState } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { useDismissTransition } from '../../src/hooks/useDismissTransition';
 import AssetShell, { AssetChromeHost, openAsset } from '../../src/features/assets/AssetShell';
@@ -37,6 +38,32 @@ async function waitForFrame(condition: () => boolean, failure: () => string) {
     await nextPaint();
   }
 }
+
+// Exercise both preferences in the isolated WebView, regardless of the host's
+// accessibility settings. Keep CSS media rules and JS matchMedia in sync.
+function motionFixture() {
+  const match = window.matchMedia;
+  const sheet = document.querySelector<HTMLStyleElement>('#qa-styles')!.sheet!;
+  const rules = Array.from(sheet.cssRules)
+    .filter((rule): rule is CSSMediaRule => rule instanceof CSSMediaRule)
+    .map(rule => ({rule, query: rule.media.mediaText}))
+    .filter(({query}) => /^\(prefers-reduced-motion: (reduce|no-preference)\)$/.test(query));
+  check(rules.length > 0, 'missing motion styles');
+  return (mode: 'reduce' | 'no-preference' | 'system') => {
+    const media = (query: string) => {
+      if (mode === 'system' || !query.includes('prefers-reduced-motion')) return query;
+      return query === '(prefers-reduced-motion: ' + mode + ')' ? 'all' : 'not all';
+    };
+    for (const {rule, query} of rules) rule.media.mediaText = media(query);
+    window.matchMedia = mode === 'system' ? match : query => match.call(window, media(query));
+  };
+}
+
+function midpoint(animation: Animation) {
+  animation.pause();
+  animation.currentTime = animation.effect!.getComputedTiming().activeDuration / 2;
+}
+
 const root = createRoot(document.getElementById('root')!, {onUncaughtError:error=>send({error:String(error)})});
 let closed = 0;
 // Inspect the real exit at its midpoint even on a slow or throttled WebKit runner.
@@ -46,8 +73,7 @@ async function pauseDismissal(surface: Element, close: () => void) {
   const exits = surface.getAnimations().filter(animation => !before.has(animation));
   check(exits.length === 1, 'expected a single exit animation');
   const exit = exits[0];
-  exit.pause();
-  exit.currentTime = exit.effect!.getComputedTiming().activeDuration / 2;
+  midpoint(exit);
   await sleep(0);
   return exit;
 }
@@ -91,9 +117,8 @@ function AssetsFixture() {
   check(clocks()[0] === frozen && clocks()[1] > paused, 'resuming only restarts the active timer');
   useApp.setState({activeTabId:undefined});
   tests.push('timers: pause background work, resume visible interval from its start time');
-  const originalMatchMedia = window.matchMedia;
-  let reduceMotion = false;
-  window.matchMedia = ((query:string)=>query.includes('prefers-reduced-motion') ? {matches:reduceMotion} : originalMatchMedia.call(window,query)) as typeof window.matchMedia;
+  const setMotion = motionFixture();
+  setMotion('no-preference');
   root.render(<React.StrictMode><DismissFixture key="first"/></React.StrictMode>);await sleep(260);
   const surface = document.querySelector<HTMLElement>('#surface')!;
   const closeButton = document.querySelector<HTMLButtonElement>('#dismiss')!;
@@ -110,11 +135,11 @@ function AssetsFixture() {
   check(closed===1,'unmount must cancel the old dismissal');
   tests.push('dismiss: cancelled animation cannot dismiss a newer surface');
 
-  reduceMotion = true;
+  setMotion('reduce');
   root.render(<DismissFixture key="reduced"/>);await sleep(40);
   document.querySelector<HTMLButtonElement>('#dismiss')!.click();await sleep(20);
   check(closed===2 && !document.querySelector('#surface'),'reduced motion must dismiss immediately');
-  reduceMotion = false;
+  setMotion('no-preference');
   tests.push('dismiss: system reduced-motion preference skips animation');
 
   openAsset('datasets');root.render(<React.StrictMode><AssetsFixture/></React.StrictMode>);await sleep(300);
@@ -128,7 +153,6 @@ function AssetsFixture() {
   openAsset('datasets');await sleep(250);
   document.querySelector<HTMLButtonElement>('.asset-head button[title="关闭"]')!.click();await sleep(250);
   check(!document.querySelector('.asset-overlay'),'reopening must reset the dismissal state');
-  window.matchMedia = originalMatchMedia;
   tests.push('assets: stable navigation, intact portal during fade, reopen and close');
 
   const tab = {kind:'table',connId:'fixture',connName:'Demo',database:'demo',schema:'',table:'items',objectKind:'table'} as const;
@@ -274,8 +298,7 @@ function AssetsFixture() {
   await sleep(220);
   const expandedHeight = disclosure.offsetHeight;
   check(expandedHeight > foldedHeight, 'instructions did not open');
-  const nativeMotion = CSS.supports('selector(details::details-content)') &&
-    matchMedia('(prefers-reduced-motion: no-preference)').matches;
+  const nativeMotion = CSS.supports('selector(details::details-content)');
   await nextPaint();
   summary.click();
   if (nativeMotion) {
@@ -292,23 +315,32 @@ function AssetsFixture() {
     'instructions lost their draft');
   useAi.setState({settingsOpen:false});
   tests.push('settings: native disclosure folds smoothly without replacing its textarea');
-  useAi.setState({panelOpen:false});
-  await waitForFrame(() => rail.inert && rail.offsetWidth < openWidth && rail.offsetWidth > 0,
-    () => 'AI rail skipped intermediate frames: ' + rail.offsetWidth);
-  check(find('.ai-panel').offsetWidth === openWidth, 'AI rail must clip, not rewrap its content');
-  useAi.setState({panelOpen:true});
+  flushSync(() => useAi.setState({panelOpen:false}));
+  const slide = rail.getAnimations().find(a => 'transitionProperty' in a && a.transitionProperty === 'width');
+  if (!slide) throw Error('AI rail has no width transition: ' + getComputedStyle(rail).transition);
+  midpoint(slide);
+  check(rail.inert && rail.offsetWidth < openWidth && rail.offsetWidth > 0 &&
+    find('.ai-panel').offsetWidth === openWidth, 'AI rail must clip, not rewrap its content');
+  slide.play();
+  flushSync(() => useAi.setState({panelOpen:true}));
   await sleep(240);
   check(!rail.inert && rail.offsetWidth === openWidth && !!find('.ai-panel'), 'stale exit closed the new rail');
   useAi.setState({panelOpen:false});
   await sleep(240);
   check(!rail.offsetWidth && !document.querySelector('.ai-panel') && find('.body').clientWidth === fullWidth,
     'closed AI rail still takes space');
-  tests.push('panels: fixed contents, smooth reversal, release on close');
+  setMotion('reduce');
+  flushSync(() => useAi.setState({panelOpen:true}));
+  check(!rail.getAnimations().length && rail.offsetWidth === openWidth, 'reduced motion must open the rail immediately');
+  flushSync(() => useAi.setState({panelOpen:false}));
+  check(!rail.offsetWidth && !rail.getAnimations().length && !document.querySelector('.ai-panel'),
+    'reduced motion must release the rail immediately');
+  setMotion('no-preference');
+  tests.push('panels: fixed contents, smooth reversal, release on close, reduced motion');
 
   useApp.setState({toast:{kind:'info',text:'first'}});
   await sleep(160);
-  useApp.setState({toast:undefined});
-  await sleep(30);
+  flushSync(() => useApp.setState({toast:undefined}));
   check(find('.toast').inert, 'old notification must be inert on exit');
   useApp.setState({toast:{kind:'info',text:'next'}});
   await sleep(180);
@@ -381,7 +413,7 @@ function AssetsFixture() {
   const reloaded = find('.data-grid-area .grid');
   check(reloaded!==beforeRefresh && reloaded.scrollTop===580 && reloaded.scrollLeft===80 &&
     find('.gh-cell').offsetWidth===initialWidth+36, 'refresh lost offsets or widths');
-  find('.ti-bar-tabs button:nth-child(2)').click(); await sleep(40);
+  flushSync(() => find('.ti-bar-tabs button:nth-child(2)').click());
   check(getComputedStyle(find('.inspector-body')).opacity === '1','inspector content blinked on switch');
   const metadata = find('.inspector-body > div:first-child');
   check(metadata.getAnimations().length === 1 && !reloaded.getAnimations().length, 'animate metadata only, not the grid');
@@ -573,11 +605,14 @@ function AssetsFixture() {
   if (!editorView) throw Error('real SQL editor did not mount');
   const resultsPane = find('.results');
   const openHeight = resultsPane.offsetHeight;
-  find('.results-bar .pane-toggle').click();
-  await waitForFrame(() => resultsPane.offsetHeight < openHeight &&
-    resultsPane.offsetHeight > find('.results-bar').offsetHeight,
-    () => 'result pane should fold progressively: ' + resultsPane.offsetHeight);
-  find('.results-bar .pane-toggle').click();
+  flushSync(() => find('.results-bar .pane-toggle').click());
+  const fold = resultsPane.getAnimations()[0];
+  if (!fold) throw Error('missing result pane fold');
+  midpoint(fold);
+  check(resultsPane.offsetHeight < openHeight && resultsPane.offsetHeight > find('.results-bar').offsetHeight + 1,
+    'result pane should fold progressively');
+  fold.play();
+  flushSync(() => find('.results-bar .pane-toggle').click());
   await sleep(240);
   check(resultsPane.offsetHeight === openHeight && !resultsPane.hasAttribute('data-folding') &&
     EditorView.findFromDOM(editor) === editorView, 'reversal lost the editor or its result height');
@@ -585,10 +620,10 @@ function AssetsFixture() {
   await sleep(220);
   check(resultsPane.offsetHeight === find('.results-bar').offsetHeight + 1 &&
     getComputedStyle(find('.results-body')).display === 'none', 'collapsed height must follow a wrapping toolbar');
-  window.matchMedia = ((query:string)=>query.includes('prefers-reduced-motion') ? {matches:true} : originalMatchMedia.call(window,query)) as typeof window.matchMedia;
+  setMotion('reduce');
   find('.results-bar .pane-toggle').click();
   await sleep(25);
-  window.matchMedia = originalMatchMedia;
+  setMotion('system');
   check(resultsPane.offsetHeight === openHeight && !resultsPane.getAnimations().length, 'reduced motion must skip folding');
   tests.push('results: reversible collapse, wrapping toolbar and reduced motion');
   const dimensions = [getComputedStyle(editor).fontSize, getComputedStyle(content).paddingTop,
