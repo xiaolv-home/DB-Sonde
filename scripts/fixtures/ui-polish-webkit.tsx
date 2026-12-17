@@ -26,6 +26,17 @@ import '../../src/motion.css';
 const send = (value: unknown) => (window as any).webkit.messageHandlers.qa.postMessage(JSON.stringify(value));
 const check = (value: unknown, message: string) => { if (!value) throw Error(message); };
 const sleep = (ms: number) => new Promise(resolve=>setTimeout(resolve,ms));
+const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
+
+// A CI WebView can present its first frame after the old fixed sampling delay.
+// Check the actual geometry on every frame, including the end of each transition.
+async function waitForFrame(condition: () => boolean, failure: () => string) {
+  const limit = performance.now() + 1200;
+  while (!condition()) {
+    if (performance.now() >= limit) throw Error(failure());
+    await nextPaint();
+  }
+}
 const root = createRoot(document.getElementById('root')!, {onUncaughtError:error=>send({error:String(error)})});
 let closed = 0;
 // Inspect the real exit at its midpoint even on a slow or throttled WebKit runner.
@@ -263,20 +274,28 @@ function AssetsFixture() {
   await sleep(220);
   const expandedHeight = disclosure.offsetHeight;
   check(expandedHeight > foldedHeight, 'instructions did not open');
+  const nativeMotion = CSS.supports('selector(details::details-content)') &&
+    matchMedia('(prefers-reduced-motion: no-preference)').matches;
+  await nextPaint();
   summary.click();
-  await sleep(45);
-  if (CSS.supports('selector(details::details-content)')) {
-    check(disclosure.offsetHeight > foldedHeight && disclosure.offsetHeight < expandedHeight,
-      'native disclosure closed without a transition');
+  if (nativeMotion) {
+    const seen = new Set<number>();
+    await waitForFrame(() => {
+      const height = disclosure.offsetHeight;
+      seen.add(height);
+      return height > foldedHeight && height < expandedHeight;
+    }, () => 'native disclosure skipped intermediate frames: ' +
+      JSON.stringify({foldedHeight, expandedHeight, seen: [...seen]}));
   }
-  await sleep(180);
-  check(disclosure.offsetHeight === foldedHeight && instructionDraft.isConnected, 'instructions lost their draft or height');
+  await waitForFrame(() => disclosure.offsetHeight === foldedHeight, () => 'instructions did not fold');
+  check(disclosure.querySelector('textarea') === instructionDraft && instructionDraft.isConnected,
+    'instructions lost their draft');
   useAi.setState({settingsOpen:false});
   tests.push('settings: native disclosure folds smoothly without replacing its textarea');
   useAi.setState({panelOpen:false});
-  await sleep(45);
-  check(rail.inert && rail.offsetWidth < openWidth && rail.offsetWidth > 0 &&
-    find('.ai-panel').offsetWidth === openWidth, 'AI rail must clip, not rewrap its content');
+  await waitForFrame(() => rail.inert && rail.offsetWidth < openWidth && rail.offsetWidth > 0,
+    () => 'AI rail skipped intermediate frames: ' + rail.offsetWidth);
+  check(find('.ai-panel').offsetWidth === openWidth, 'AI rail must clip, not rewrap its content');
   useAi.setState({panelOpen:true});
   await sleep(240);
   check(!rail.inert && rail.offsetWidth === openWidth && !!find('.ai-panel'), 'stale exit closed the new rail');
@@ -373,7 +392,6 @@ function AssetsFixture() {
   check(find('.gh-cell').offsetWidth===initialWidth && find('.grid').scrollTop===0,'schema change reused old layout');
   tests.push('table: hover delay, resize, retry hit target, stable viewport, safe schema change');
 
-  const nextPaint = () => new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
   const currentGrid = () => [...document.querySelectorAll<HTMLElement>('.grid')].find(el=>el.clientHeight>0)!;
   const staleGrid = currentGrid();
   staleGrid.scrollTop = 1450;
@@ -556,9 +574,9 @@ function AssetsFixture() {
   const resultsPane = find('.results');
   const openHeight = resultsPane.offsetHeight;
   find('.results-bar .pane-toggle').click();
-  await sleep(40);
-  check(resultsPane.offsetHeight < openHeight && resultsPane.offsetHeight > find('.results-bar').offsetHeight,
-    'result pane should fold progressively');
+  await waitForFrame(() => resultsPane.offsetHeight < openHeight &&
+    resultsPane.offsetHeight > find('.results-bar').offsetHeight,
+    () => 'result pane should fold progressively: ' + resultsPane.offsetHeight);
   find('.results-bar .pane-toggle').click();
   await sleep(240);
   check(resultsPane.offsetHeight === openHeight && !resultsPane.hasAttribute('data-folding') &&
