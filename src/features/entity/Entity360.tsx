@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useMemo, useRef } from "react";
+import { useRetainedContent } from "../../hooks/useRetainedContent";
 import { X, Gauge, Sparkles, Table2, TableProperties, Clock } from "lucide-react";
 import { useEntity, type EntityTarget } from "./entityStore";
 import { useFreshness } from "./freshness";
@@ -10,7 +11,9 @@ import "./entity.css";
 
 /* 表详情抽屉(侧栏右键表 →「表详情」):数据新鲜度、建在它上的指标,一键打开数据 / 问 AI。 */
 export default function Entity360() {
-  const target = useEntity((s) => s.target);
+  const current = useEntity((s) => s.target);
+  const ref = useRef<HTMLDivElement>(null);
+  const target = useRetainedContent(current, ref);
   const metrics = useMetrics((s) => s.metrics);
   const freshness = useFreshness(target);
   const data = useMemo(() => (target ? collectEntityFacts(target, metrics) : null), [target, metrics]);
@@ -44,7 +47,7 @@ export default function Entity360() {
 
 
   return (
-    <div className="e360-overlay" onMouseDown={() => useEntity.getState().close()}>
+    <div ref={ref} inert={!current} className="e360-overlay" onMouseDown={() => useEntity.getState().close()}>
       <div className="e360-drawer" onMouseDown={(e) => e.stopPropagation()}>
         <header className="e360-head">
           <Table2 size={16} />

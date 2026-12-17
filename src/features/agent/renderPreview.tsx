@@ -41,7 +41,7 @@ export async function renderDashboardPreview(document: DashboardDocument, state:
       if (images.length >= 12) { complete = false; issues.push('分页过多，截图预算内未覆盖全部页面'); break; }
       flushSync(() => root.render(<DashboardCanvas widgets={doc.widgets} datasets={doc.datasets} metrics={doc.metrics} runtime={runtime}
         scope={{ start: doc.metricScope!.start, end: doc.metricScope!.end }} componentFilterValues={{}} drillPaths={{}} preview staticRender previewTabs={previewTabs}
-        onSelect={noop} onChange={noop} onInteractionStart={noop} onDelete={noop} onDuplicate={noop} onToggle={noop} onAddChild={noop}
+        onSelect={noop} onSelection={noop} onLayout={noop} onDelete={noop} onDuplicate={noop} onToggle={noop} onAddChild={noop}
         onDrill={noop} onDrillDown={noop} onDrillTo={noop} onComponentFiltersChange={noop} />));
       // Allow asynchronous chart initialization; capture uses static chart frames.
       await new Promise<void>((resolve) => setTimeout(resolve, 300));

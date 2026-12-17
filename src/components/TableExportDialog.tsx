@@ -1,3 +1,4 @@
+import { useDismissTransition } from "../hooks/useDismissTransition";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet, Loader2, Plus, Search, X } from "lucide-react";
 import { useI18n } from "../hooks/useI18n";
@@ -21,7 +22,7 @@ interface Props {
 export default function TableExportDialog({ table, columns, kind, initialWhere, busy, onExport, onClose }: Props) {
   const { t } = useI18n();
   const titleId = useId();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const { ref: dialog, closing, dismiss } = useDismissTransition<HTMLDialogElement>(onClose);
   const nextId = useRef(0);
   const [selected, setSelected] = useState(() => new Set(columns.map(c => c.name)));
   const [search, setSearch] = useState("");
@@ -37,7 +38,7 @@ export default function TableExportDialog({ table, columns, kind, initialWhere, 
     const element = dialog.current!;
     element.showModal();
     return () => element.close();
-  }, []);
+  }, [dialog]);
 
   function select(items: ExportColumn[], checked: boolean) {
     setSelected(previous => {
@@ -70,13 +71,13 @@ export default function TableExportDialog({ table, columns, kind, initialWhere, 
   }
 
   return (
-    <dialog ref={dialog} className="modal table-export-dialog" aria-labelledby={titleId}
-      onCancel={event => { event.preventDefault(); if (!busy) onClose(); }}>
+    <dialog ref={dialog} inert={closing} className="modal table-export-dialog" aria-labelledby={titleId}
+      onCancel={event => { event.preventDefault(); if (!busy) dismiss(); }}>
       <form onChange={() => setFeedback("")} onSubmit={event => { event.preventDefault(); void submit(); }}>
         <header className="modal-head">
           <FileSpreadsheet className="export-file-mark" size={25} />
           <div><h3 id={titleId}>{t("query.exportXlsx")}</h3><code title={table}>{table}</code></div>
-          <button className="icon-btn" type="button" aria-label={t("action.close")} disabled={busy} onClick={onClose}><X size={17} /></button>
+          <button className="icon-btn" type="button" aria-label={t("action.close")} disabled={busy} onClick={dismiss}><X size={17} /></button>
         </header>
         <fieldset className="modal-body" disabled={busy}>
           <section>
@@ -144,7 +145,7 @@ export default function TableExportDialog({ table, columns, kind, initialWhere, 
           {feedback && <p className="export-feedback" role="alert">{feedback}</p>}
         </fieldset>
         <footer className="modal-foot">
-          <button type="button" className="btn" disabled={busy} onClick={onClose}>{t("action.cancel")}</button>
+          <button type="button" className="btn" disabled={busy} onClick={dismiss}>{t("action.cancel")}</button>
           <button className="btn primary" disabled={!picked.length || busy}>
             {busy ? <Loader2 size={15} className="spin" /> : <Download size={15} />}{t("query.exportXlsx")}
           </button>

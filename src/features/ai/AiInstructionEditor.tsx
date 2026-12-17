@@ -35,21 +35,23 @@ export default function AiInstructionEditor() {
 
   return <details className="ai-roles">
     <summary>{t("instructionsTitle")}</summary>
-    <div className="ai-instruction-editor">
-      <select className="input" aria-label={t("instructionsTitle")} value={scope} disabled={saving}
-        onChange={e => { setScope(e.target.value as AiInstructionScope); setSaved(false); }}>
-        <option value="chat">{t("instructionsChat")}</option>
-        <option value="inline">{t("instructionsInline")}</option>
-        <option value="analysis">{t("instructionsAnalysis")}</option>
-      </select>
-      <textarea className="input" aria-label={t("instructionsTitle")} value={draft} disabled={saving} rows={9} spellCheck={false}
-        onChange={e => { setDrafts(items => ({ ...items, [scope]: e.target.value })); setSaved(false); }} />
-      <p className="ai-roles-hint">{scope === "analysis" ? t("instructionsAnalysisHint") : t("instructionsDialectHint")}</p>
-      <div className="ai-detect">
-        <button type="button" className="btn sm primary" disabled={saving || draft === current} onClick={() => void save()}>{t("instructionsSave")}</button>
-        <button type="button" className="btn sm" disabled={saving || draft === DEFAULT_AI_INSTRUCTIONS[scope] && instructions?.[scope] === undefined}
-          onClick={() => void save(true)}>{t("instructionsReset")}</button>
-        {saved && <span role="status">{t("instructionsSaved")}</span>}
+    <div className="disclosure-body">
+      <div className="ai-instruction-editor">
+        <select className="input" aria-label={t("instructionsTitle")} value={scope} disabled={saving}
+          onChange={e => { setScope(e.target.value as AiInstructionScope); setSaved(false); }}>
+          <option value="chat">{t("instructionsChat")}</option>
+          <option value="inline">{t("instructionsInline")}</option>
+          <option value="analysis">{t("instructionsAnalysis")}</option>
+        </select>
+        <textarea className="input" aria-label={t("instructionsTitle")} value={draft} disabled={saving} rows={9} spellCheck={false}
+          onChange={e => { setDrafts(items => ({ ...items, [scope]: e.target.value })); setSaved(false); }} />
+        <p className="ai-roles-hint">{scope === "analysis" ? t("instructionsAnalysisHint") : t("instructionsDialectHint")}</p>
+        <div className="ai-detect">
+          <button type="button" className="btn sm primary" disabled={saving || draft === current} onClick={() => void save()}>{t("instructionsSave")}</button>
+          <button type="button" className="btn sm" disabled={saving || draft === DEFAULT_AI_INSTRUCTIONS[scope] && instructions?.[scope] === undefined}
+            onClick={() => void save(true)}>{t("instructionsReset")}</button>
+          {saved && <span role="status">{t("instructionsSaved")}</span>}
+        </div>
       </div>
     </div>
   </details>;

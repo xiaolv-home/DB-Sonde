@@ -25,6 +25,7 @@ function comparisonText(value: number | null, label: string, decimals: number): 
 export default function KpiWidget({ widget, rows, resolvedMetrics, secondaryMetrics, comparison, activeMeasure, onActiveMeasure }: Props) {
   const { t } = useI18n();
   const ko = widget.options.kpi ?? {};
+  const grouping = widget.options.chart?.grouping;
   const selected = resolvedMetrics.slice(0, 6);
   if (selected.length === 0) return <div className="dash-widget-state">{t("dashboard.chooseDimensionMeasure")}</div>;
 
@@ -42,12 +43,13 @@ export default function KpiWidget({ widget, rows, resolvedMetrics, secondaryMetr
   };
 
   const card = (metric: ResolvedDashboardMetric) => {
-    const label = <span className="dash-kpi-label" style={labelStyle}>{metric.name}</span>;
+    const repeat = selected.length === 1 && !widget.options.appearance?.hideTitle && widget.title === metric.name;
+    const label = !repeat && <span className="dash-kpi-label" style={labelStyle}>{metric.name}</span>;
     /* KPI 是最该做单位换算的地方 —— 一个卡片里摊开八位数根本读不出量级。
        单位也必须带上:原来这里把 unit 写死成空串,于是复购率显示成「26.22」、
        会员消费占比显示成「0.34」。值是对的,可没有那个 % 就没法读 ——
        0.34 到底是 0.34% 还是 34%?用户看一眼就说「数不对」,而问题在显示层。 */
-    const value = scaledText(aggregate(rows, metric), metric.decimals, metric.unit, widget.options.numberFormat);
+    const value = scaledText(aggregate(rows, metric), metric.decimals, metric.unit, widget.options.numberFormat, grouping);
     const period = changePct(metric, comparison?.period);
     const year = changePct(metric, comparison?.year);
     return (
@@ -57,7 +59,7 @@ export default function KpiWidget({ widget, rows, resolvedMetrics, secondaryMetr
         key={metric.key}
       >
         {ko.labelPosition === "above" && label}
-        <strong style={valueStyle} title={value}>{value}</strong>
+        <strong aria-label={metric.name + " " + value} style={valueStyle} title={value}>{value}</strong>
         {ko.labelPosition !== "above" && label}
         {ko.showComparison && (
           <div className={`dash-kpi-compare layout-${ko.comparisonLayout ?? "inline"}`} style={{ fontSize: ko.comparisonFontSize ?? 11 }}>
@@ -67,7 +69,7 @@ export default function KpiWidget({ widget, rows, resolvedMetrics, secondaryMetr
         )}
         {ko.showSecondary && secondaryMetrics.length > 0 && (
           <div className="dash-kpi-secondary" style={{ fontSize: ko.secondarySize ?? 13 }}>
-            {secondaryMetrics.map((sm) => <span key={sm.key}>{sm.name} <b>{scaledText(aggregate(rows, sm), sm.decimals, sm.unit, widget.options.numberFormat)}</b></span>)}
+            {secondaryMetrics.map((sm) => <span key={sm.key}>{sm.name} <b>{scaledText(aggregate(rows, sm), sm.decimals, sm.unit, widget.options.numberFormat, grouping)}</b></span>)}
           </div>
         )}
       </div>

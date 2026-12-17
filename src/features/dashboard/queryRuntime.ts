@@ -16,27 +16,48 @@ export interface DatasetQueryPorts {
 /** A caller-owned cache and in-flight set. Refresh never joins requests from a previous generation. */
 export function createDatasetQueryRuntime(port: DatasetQueryPorts) {
   const now = port.now ?? Date.now;
-  const cache = new Map<string, { at: number; result: QueryResult; }>();
+  const cache = new Map<string, { at: number; result: QueryResult; cells: number; }>();
   const inFlight = new Map<string, Promise<QueryResult>>();
   const lifetime = new AbortController();
   let generation = 0;
   const keyOf = (id: string, db: string | undefined, sql: string, filters: DatasetQueryFilter[], rows: number, timeout?: number) =>
     JSON.stringify([id, db ?? "", sql, filters, rows, timeout ?? 0]);
+  // Bound retained data as well as entry count. A single detail card can
+  // contain 200k rows. The transport transfers ownership of its result here;
+  // callers and externally primed results still get independent copies.
+  let cells = 0;
+  const budget = 1_000_000;
+  function forget(key: string) {
+    cells -= cache.get(key)?.cells ?? 0;
+    cache.delete(key);
+  }
   const remember = (key: string, result: QueryResult) => {
-    cache.set(key, { at: now(), result: structuredClone(result) });
-    if (cache.size > 60) cache.delete(cache.keys().next().value!);
+    const size = result.rows.length * Math.max(1, result.columns.length);
+    forget(key);
+    if (size > budget) return;
+    for (const id of cache.keys()) {
+      if (cache.size < 60 && cells + size <= budget) break;
+      forget(id);
+    }
+    cells += size;
+    cache.set(key, { at: now(), result, cells: size });
   };
-  function clearQueryCache() { generation++; cache.clear(); inFlight.clear(); }
+  function clearQueryCache() { generation++; cells = 0; cache.clear(); inFlight.clear(); }
   function dispose() { lifetime.abort(); clearQueryCache(); }
   function primeQueryCache(id: string, db: string | undefined, sql: string, filters: DatasetQueryFilter[], rows: number, result: QueryResult, timeout?: number) {
     lifetime.signal.throwIfAborted();
-    remember(keyOf(id, db, sql, filters, rows, timeout), result);
+    remember(keyOf(id, db, sql, filters, rows, timeout), structuredClone(result));
   }
   async function cachedQuery(id: string, db: string | undefined, sql: string, filters: DatasetQueryFilter[], rows: number, timeout?: number) {
     lifetime.signal.throwIfAborted();
     const key = keyOf(id, db, sql, filters, rows, timeout);
     const hit = cache.get(key);
-    if (hit && now() - hit.at < 300000) return structuredClone(hit.result);
+    if (hit && now() - hit.at < 300000) {
+      cache.delete(key);
+      cache.set(key, hit);
+      return structuredClone(hit.result);
+    }
+    if (hit) forget(key);
     let work = inFlight.get(key);
     if (!work) {
       const started = generation;

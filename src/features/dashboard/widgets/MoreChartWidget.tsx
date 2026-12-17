@@ -6,7 +6,7 @@ import { registerChartExporter } from "../chartExport";
 import { DEFAULT_DASHBOARD_PALETTE, type DashboardWidget } from "../domain";
 import type { ResolvedDashboardMetric } from "../metrics";
 import { moreCharts, type MoreChartInput, type MoreEchartType } from "../moreCharts";
-import { aggregate, metricValue } from "./metricUtils";
+import { aggregate, scaledText } from "./metricUtils";
 
 /** 把查询结果整理成 moreCharts 要的样子 —— 列下标、取值、格式化、主题色。排行榜也用它。 */
 export function moreChartInput(widget: DashboardWidget, result: QueryResult, metrics: ResolvedDashboardMetric[], staticRender?: boolean): MoreChartInput {
@@ -21,7 +21,7 @@ export function moreChartInput(widget: DashboardWidget, result: QueryResult, met
     series: col(widget.bindings.seriesDimension),
     measures: metrics.map((m) => ({ name: m.name })),
     agg: (rows, i) => aggregate(rows, metrics[i]),
-    fmt: (i, value) => metricValue(metrics[i], value, widget.options.numberFormat),
+    fmt: (i, value) => scaledText(value, metrics[i].decimals, metrics[i].unit, widget.options.numberFormat, co.grouping),
     palette: co.palette?.length ? co.palette : [...DEFAULT_DASHBOARD_PALETTE],
     colorOf: (name) => co.dimensionColors?.[name],
     theme: { muted: v("--text-3", "#8b96a8"), border: v("--border", "rgba(140,150,170,.2)"), surface: v("--surface", "#ffffff"), text: v("--text", "#1f2329"), accent: v("--accent", "#4d8dff") },

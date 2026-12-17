@@ -4,6 +4,8 @@
   --dur-1: 90ms;
   --dur-2: 120ms;
   --dur-3: 140ms;
+  --dur-panel: 180ms;
+  --ease-panel: cubic-bezier(.22, .65, .32, 1);
   --ease: ease-out;
   --ease-out: ease-out;
 }
@@ -13,11 +15,13 @@
     --dur-1: 1ms;
     --dur-2: 1ms;
     --dur-3: 1ms;
+    --dur-panel: 0ms;
   }
   *, *::before, *::after {
     animation-duration: 1ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 1ms !important;
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
 }
@@ -39,13 +43,66 @@
 .btn:disabled:has(.refresh-icon) { opacity: 1; }
 
 .modal-backdrop,
+.pkg-overlay,
+.cv-overlay,
+.e360-overlay,
+.table-export-dialog[open]::backdrop,
 .fe-backdrop,
 .asset-overlay {
   animation: sonde-fade var(--dur-2) var(--ease);
 }
 
-.syntax-menu {
+/* Menus stay at the measured position, including near window edges. */
+.syntax-menu,
+.cv-menu,
+.cv-ctx,
+.cv-props,
+.dash-v1-multi-menu,
+.dash-daterange-pop,
+.ai-inline {
   animation: sonde-fade var(--dur-1) var(--ease);
+}
+
+/* Show keyboard and context actions immediately, soften just the first frame. */
+.ctx-menu { transition: opacity var(--dur-1) var(--ease); }
+@starting-style {
+  .ctx-menu { opacity: .72; }
+}
+
+/* Owners release their state first. An exiting surface is already inert. */
+:is(.toast, .dst-drawer, .e360-overlay) {
+  transition: opacity var(--dur-2) var(--ease);
+}
+:is(.toast, .dst-drawer, .e360-overlay)[inert] { opacity: 0; animation: none; }
+
+@keyframes sonde-dialog {
+  from { translate: 0 4px; }
+}
+@keyframes sonde-drawer {
+  from { translate: 10px 0; opacity: .4; }
+}
+@keyframes sonde-content {
+  from { opacity: .78; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .modal-backdrop > .modal,
+  .pkg-overlay > .pkg-panel {
+    animation: sonde-dialog var(--dur-3) var(--ease-panel);
+  }
+  .table-export-dialog[open] {
+    animation: sonde-dialog var(--dur-3) var(--ease-panel), sonde-fade var(--dur-2) var(--ease);
+  }
+  .dst-drawer:not([inert]), .e360-drawer {
+    animation: sonde-drawer var(--dur-panel) var(--ease-panel);
+  }
+  /* These panels mount once per section switch, never once per record. */
+  .asset-col > :not(.modal-backdrop),
+  .dst-tabs + *,
+  .st-insp-hint,
+  .st-group-tools {
+    animation: sonde-content var(--dur-2) var(--ease);
+  }
 }
 
 .icon-btn,
@@ -95,15 +152,57 @@ body.is-dragging * {
     color var(--dur-1) var(--ease);
 }
 
-/* 工作台里的控件也沿用同一节奏；不对表格行、图表或面板尺寸做过渡。 */
+/* Buttons only. Never animate table cells, editor input or the virtual tree. */
 :where(.st-menu-item, .st-pages, .st-chip, .st-add-filter, .st-ds-pick, .st-types button,
   .st-tabs button, .st-seg button, .st-agg-grid button, .st-chipset button, .object-nav button,
-  .qt-close, .new-tab) {
+  .asset-nav, .ti-bar-tabs button, .dst-tabs button, .an-mode-switch button, .an-mobile-tabs button,
+  .ai-modes button, .an-chip, .result-control, .qt-close, .new-tab) {
   transition: background-color var(--dur-1) var(--ease), color var(--dur-1) var(--ease), border-color var(--dur-1) var(--ease);
 }
-:where(.st-menu-item, .st-pages, .st-chip, .st-add-filter, .st-ds-pick, .st-types button,
-  .st-tabs button, .st-seg button, .st-agg-grid button, .st-chipset button, .object-nav button,
-  .qt-close, .new-tab):hover:not(:disabled) { transition-duration: var(--dur-0); }
-:where(.st-menu-item, .st-pages, .st-chip, .st-add-filter, .st-ds-pick, .st-types button,
-  .st-tabs button, .st-seg button, .st-agg-grid button, .st-chipset button, .object-nav button,
-  .qt-close, .new-tab):active:not(:disabled) { transition-duration: 0ms; }
+/* Keep the tab marker mounted so the old and new markers can crossfade. */
+.st-tabs button::after, .dst-tabs > button[role=tab]::after {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -1px;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--dur-2) var(--ease);
+}
+.st-tabs button.on::after, .dst-tabs > button[role=tab].on::after { opacity: 1; }
+.st-studio .st-card-actions, .st-studio .dash-resize {
+  transition: opacity var(--dur-1) var(--ease);
+}
+
+/* Native disclosure semantics and keyboard handling stay in the browser.
+   Older WebViews without ::details-content retain the native behavior. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(.analysis-workspace, .modal, .st-studio, .storage-notice, .panel-crash) details::details-content {
+    opacity: 0;
+    transition: opacity var(--dur-2) var(--ease), content-visibility var(--dur-3) allow-discrete;
+  }
+  :where(.analysis-workspace, .modal, .st-studio, .storage-notice, .panel-crash) details[open]::details-content {
+    opacity: 1;
+  }
+  /* WebKit hides the contents at the start of a native close. Keep them
+     laid out until the grid row is folded, then remove keyboard access. */
+  :is(.ai-roles, .an-model-details)::details-content {
+    display: grid;
+    grid-template-rows: 0fr;
+    overflow: clip;
+    content-visibility: visible;
+    visibility: hidden;
+    transition: grid-template-rows var(--dur-3) var(--ease-panel),
+      opacity var(--dur-2) var(--ease), visibility 0s linear var(--dur-3);
+  }
+  :is(.ai-roles, .an-model-details)[open]::details-content {
+    visibility: visible;
+    grid-template-rows: 1fr;
+    transition-delay: 0s;
+  }
+  :is(.ai-roles, .an-model-details):not([open]) > .disclosure-body { pointer-events: none; }
+  :is(.ai-roles, .an-model-details) > .disclosure-body { min-height: 0; }
+}

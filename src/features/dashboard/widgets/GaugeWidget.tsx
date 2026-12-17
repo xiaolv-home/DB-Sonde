@@ -57,11 +57,11 @@ export default function GaugeWidget({ widget, rows, metric, staticRender }: {
   const track = style.getPropertyValue("--surface-3").trim() || "rgba(127,127,127,.15)";
   const color = go.colorByProgress ? progressColor(ratio) : go.color || accent;
   const nf = widget.options.numberFormat;
-  const text = scaledText(value, metric.decimals, metric.unit, nf);
+  const text = scaledText(value, metric.decimals, metric.unit, nf, widget.options.chart?.grouping);
   const pct = `${(ratio * 100).toFixed(widget.options.percentDecimals ?? 1)}%`;
   const caption = target
-    ? `目标 ${scaledText(target, metric.decimals, metric.unit, nf)} · 完成 ${pct}`
-    : go.max ? `满刻度 ${scaledText(max, metric.decimals, metric.unit, nf)} · ${pct}` : "";
+    ? `目标 ${scaledText(target, metric.decimals, metric.unit, nf, widget.options.chart?.grouping)} · 完成 ${pct}`
+    : go.max ? `满刻度 ${scaledText(max, metric.decimals, metric.unit, nf, widget.options.chart?.grouping)} · ${pct}` : "";
 
   const width = ring ? 12 : 14;
   const base = {

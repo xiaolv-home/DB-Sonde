@@ -1,3 +1,4 @@
+import { usePanelSwitch } from "../../../hooks/usePanelSwitch";
 /**
  * 右边的组件设置。一个组件的事都在这儿:
  *
@@ -54,6 +55,7 @@ export default function Inspector({ widget: raw, scope, onChange, onDelete, onDa
   onDataset: (id: string) => void;
 }) {
   const [tab, setTab] = useState<Tab>("data");
+  const content = usePanelSwitch(tab + ":" + (raw?.id ?? ""));
   const { t } = useI18n();
   const datasets = useDatasets((s) => s.datasets);
   const widget = raw ? absorbLegacyLocks(raw) : undefined;
@@ -61,13 +63,18 @@ export default function Inspector({ widget: raw, scope, onChange, onDelete, onDa
   const fv = useFieldValues(widget?.datasetId, undefined, t);
   const values: FieldValuesPort = { valuesOf: fv.valuesOf, load: (f) => void fv.load(f) };
 
-  if (!widget) return null;
+  if (!widget) return (
+    <>
+      <div className="st-insp-head st-insp-heading">组件属性</div>
+      <p className="st-insp-hint">选择组件可编辑属性，框选多个组件可批量排版。</p>
+    </>
+  );
 
   const isData = shelvesOf(widget.type).length > 0;
   const patch = (change: Partial<DashboardWidget>) => onChange({ ...widget, ...change });
   const Icon = TYPE_META[widget.type].icon;
   return (
-    <aside className="st-inspector">
+    <>
       <div className="st-insp-head">
         {isData ? <TypePicker key={widget.id} widget={widget} dataset={dataset} onChange={onChange} />
           : <Icon size={15} className="st-insp-icon" />}
@@ -81,7 +88,7 @@ export default function Inspector({ widget: raw, scope, onChange, onDelete, onDa
         ))}
       </div>
 
-      <div className="st-insp-body">
+      <div className="st-insp-body" ref={content}>
         {isData && tab === "data" && (
           <>
             <div className="st-source">
@@ -95,7 +102,7 @@ export default function Inspector({ widget: raw, scope, onChange, onDelete, onDa
         {(!isData || tab === "style") && <StylePanel key={widget.id} widget={widget} dataset={dataset} onChange={onChange} />}
         {isData && tab === "interact" && <InteractTab widget={widget} dataset={dataset} onChange={onChange} />}
       </div>
-    </aside>
+    </>
   );
 }
 

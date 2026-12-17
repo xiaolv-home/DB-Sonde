@@ -87,7 +87,9 @@
   flex: 0 0 auto;
   height: auto;
 }
-.py-output.collapsed .py-out-body {
+.py-output[data-folding] { overflow: clip; }
+.py-output.collapsed .py-out-body { pointer-events: none; }
+.py-output.collapsed:not([data-folding]) .py-out-body {
   display: none;
 }
 .py-out-head-actions {

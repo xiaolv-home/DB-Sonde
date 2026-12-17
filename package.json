@@ -1,7 +1,7 @@
 {
   "name": "db-sonde",
   "private": true,
-  "version": "0.52.8",
+  "version": "0.53.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "tauri": "tauri",
     "install:local": "zsh scripts/install-local.zsh",
     "package:mac": "node scripts/package-macos.mjs",
+    "test:dashboard-workbench": "node scripts/test-dashboard-workbench.mjs",
     "test:dashboard-core": "node scripts/test-dashboard-core.mjs",
     "test:agent-rules": "node scripts/test-agent-rules.mjs",
     "test:agent-pipeline": "node scripts/test-agent-pipeline.mjs",

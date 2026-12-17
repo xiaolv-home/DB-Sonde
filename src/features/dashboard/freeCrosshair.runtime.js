@@ -17,7 +17,7 @@
       lineDash: [5, 5],
       opacity: 0.92,
     };
-    var group = new g.Group(Object.assign({ silent: true, invisible: true }, order));
+    var group = new g.Group(Object.assign({ silent: true, ignore: true, invisible: true }, order));
     var vertical = new g.Line(Object.assign({ silent: true, style: lineStyle }, order));
     var horizontal = new g.Line(Object.assign({ silent: true, style: lineStyle }, order));
     var label = new g.Text(
@@ -48,7 +48,7 @@
     var frame = 0;
     var hide = function () {
       latest = null;
-      group.attr({ invisible: true });
+      group.attr({ ignore: true, invisible: true });
     };
     var paint = function () {
       frame = 0;
@@ -85,7 +85,7 @@
         align: horizontalValueAxis ? "center" : "left",
         verticalAlign: horizontalValueAxis ? "bottom" : "middle",
       });
-      group.attr({ invisible: false });
+      group.attr({ ignore: false, invisible: false });
     };
     var move = function (e) {
       latest = { x: e.offsetX, y: e.offsetY };

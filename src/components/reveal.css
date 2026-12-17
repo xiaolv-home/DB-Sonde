@@ -1,0 +1,27 @@
+/* Keep the contents at their final width. Only the available space changes.
+   No transforms on ancestors of fixed-position popovers. */
+.reveal {
+  flex: none;
+  min-height: 0;
+  min-width: 0;
+  overflow: clip;
+}
+.reveal:is(.reveal-left, .reveal-right) {
+  display: flex;
+  width: 0;
+  transition: width var(--dur-panel) var(--ease-panel), opacity var(--dur-2) var(--ease);
+}
+.reveal-left { justify-content: flex-end; }
+.reveal:is(.reveal-left, .reveal-right) > * { flex: 0 0 var(--rail-width); }
+.reveal:is(.reveal-left, .reveal-right)[data-open=true] { width: var(--rail-width); }
+
+/* One intrinsic-height row. Padding belongs inside its zero-minimum child. */
+.reveal-down {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--dur-3) var(--ease-panel), opacity var(--dur-2) var(--ease);
+}
+.reveal-down > * { min-height: 0; }
+.reveal-down[data-open=true] { grid-template-rows: 1fr; }
+.reveal[data-open=false] { opacity: 0; pointer-events: none; }
+.reveal[data-closed=true] > * { display: none; }

@@ -148,10 +148,11 @@ export default function AnalysisWorkspace({ tab }: { tab: AnalysisTab }) {
           <label className="an-check an-output-option"><input type="checkbox" checked={d.wantsDashboard} onChange={(e) => patch({ wantsDashboard: e.target.checked })}/>生成分析看板</label>
         </Section>}
         <details className="an-model-details"><summary>分析模型 <span>{bindingFor("reasoning", analysisModelConfig(aiConfig, d.modelChoice)).model || "未配置模型"}</span></summary>
-        <Section number="AI" title="分析模型" hint="仅用于本次分析">
-          <AnalysisModelPicker choice={d.modelChoice} wantsDashboard={d.wantsDashboard} onChange={(modelChoice) => patch({ modelChoice })}/>
-        </Section>
-
+          <div className="disclosure-body">
+            <Section number="AI" title="分析模型" hint="仅用于本次分析">
+              <AnalysisModelPicker choice={d.modelChoice} wantsDashboard={d.wantsDashboard} onChange={(modelChoice) => patch({ modelChoice })}/>
+            </Section>
+          </div>
         </details>
         {d.mode === "manual" && <>
         <Section number="01" title="选择指标" hint={`已选 ${d.metricIds.length} 个`}>

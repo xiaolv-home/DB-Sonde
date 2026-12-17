@@ -378,7 +378,7 @@
     var nf = w.options.numberFormat;
     var scaleDiv = SCALE_DIV[(nf && nf.scale) || "none"] || 1;
     var catAxis = { type: "category", data: labels, name: ax.xTitle || undefined, nameLocation: "middle", nameGap: 26, nameTextStyle: { color: muted, fontSize: 10 }, axisLabel: { color: muted, hideOverlap: true, fontSize: 10 }, axisLine: { lineStyle: { color: border } }, axisTick: { show: false } };
-    var valAxis = { type: "value", name: ax.yTitle || axisUnit(view.displayMetrics), axisLabel: { color: muted, fontSize: 10, formatter: function (v) { return fmt(v / scaleDiv, nf && nf.scale && nf.scale !== "none" ? 1 : 0, false); } }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: ax.splitLine === true, lineStyle: { color: border, type: "dashed", opacity: .6 } } };
+    var valAxis = { type: "value", name: ax.yTitle || axisUnit(view.displayMetrics), axisLabel: { color: muted, fontSize: 10, formatter: function (v) { return fmt(v / scaleDiv, nf && nf.scale && nf.scale !== "none" ? 1 : 0, grouping); } }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { show: ax.splitLine === true, lineStyle: { color: border, type: "dashed", opacity: .6 } } };
     if (ax.yMin != null) valAxis.min = ax.yMin;
     if (ax.yMax != null) valAxis.max = ax.yMax;
     var marks = (co.markLine || []).filter(function (m) { return isFinite(m.value); });
@@ -500,6 +500,7 @@
   function renderKpi(bw, body) {
     clearNode(body);
     var w = bw.widget, ko = w.options.kpi || {};
+    var grouping = (w.options.chart || {}).grouping;
     var base = bw.data.base;
     if (!base) { body.appendChild(stateBox("暂无数据")); return; }
     var primary = withCi(bw.metrics.primary, base).slice(0, 6);
@@ -525,9 +526,9 @@
       var c = el("div", "dash-kpi");
       c.style.textAlign = align;
       c.style.alignItems = align === "center" ? "center" : align === "right" ? "flex-end" : "flex-start";
-      var label = el("span", "dash-kpi-label"); label.textContent = m.name; if (ko.labelSize) label.style.fontSize = ko.labelSize + "px";
+      var label = el("span", "dash-kpi-label"); label.textContent = m.name; label.hidden = primary.length === 1 && !(w.options.appearance || {}).hideTitle && w.title === m.name; if (ko.labelSize) label.style.fontSize = ko.labelSize + "px";
       var strong = document.createElement("strong");
-      strong.textContent = scaled(aggregate(base.rows, m), m.decimals, "", w.options.numberFormat, false);
+      strong.textContent = scaled(aggregate(base.rows, m), m.decimals, m.unit || "", w.options.numberFormat, grouping);
       if (ko.valueColor) strong.style.color = ko.valueColor; if (ko.valueSize) strong.style.fontSize = ko.valueSize + "px";
       if (ko.labelPosition === "above") c.appendChild(label);
       c.appendChild(strong);
@@ -542,7 +543,7 @@
       }
       if (ko.showSecondary && secondary.length) {
         var sec = el("div", "dash-kpi-secondary"); sec.style.fontSize = (ko.secondarySize || 13) + "px";
-        secondary.forEach(function (sm) { var s = document.createElement("span"); s.textContent = sm.name + " "; var bold = document.createElement("b"); bold.textContent = scaled(aggregate(base.rows, sm), sm.decimals, "", w.options.numberFormat, false); s.appendChild(bold); sec.appendChild(s); });
+        secondary.forEach(function (sm) { var s = document.createElement("span"); s.textContent = sm.name + " "; var bold = document.createElement("b"); bold.textContent = scaled(aggregate(base.rows, sm), sm.decimals, sm.unit || "", w.options.numberFormat, grouping); s.appendChild(bold); sec.appendChild(s); });
         c.appendChild(sec);
       }
       return c;
@@ -583,7 +584,7 @@
       series: w.bindings.seriesDimension ? colIndex(base, w.bindings.seriesDimension) : -1,
       measures: metrics.map(function (m) { return { name: m.name }; }),
       agg: function (rows, i) { return aggregate(rows, metrics[i]); },
-      fmt: function (i, v) { return metricValue(metrics[i], v, nf); },
+      fmt: function (i, v) { return scaled(v, metrics[i].decimals, metrics[i].unit || "", nf, co.grouping); },
       palette: (co.palette && co.palette.length) ? co.palette : PALETTE,
       colorOf: function (name) { return co.dimensionColors ? co.dimensionColors[name] : undefined; },
       theme: { muted: cssVar("--text-3", "#8b96a8"), border: cssVar("--border", "rgba(140,150,170,.2)"), surface: cssVar("--surface", "#ffffff"), text: cssVar("--text", "#1c2434"), accent: cssVar("--accent", "#4d8dff") },
@@ -687,14 +688,14 @@
     var center = el("div", null);
     center.style.cssText = "position:absolute;left:50%;top:" + (ring ? "50%" : "62%") + ";transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:2px;text-align:center;pointer-events:none;max-width:" + (ring ? "62%" : "78%");
     var strong = document.createElement("strong");
-    strong.textContent = scaled(value, m.decimals, m.unit || "", nf, false);
+    strong.textContent = scaled(value, m.decimals, m.unit || "", nf, (w.options.chart || {}).grouping);
     strong.style.cssText = "font-size:26px;font-weight:650;line-height:1.1;white-space:nowrap";
     var label = document.createElement("span");
     label.textContent = m.name;
     label.style.cssText = "font-size:12px;opacity:.6";
     center.appendChild(strong); center.appendChild(label);
-    var caption = target ? "目标 " + scaled(target, m.decimals, m.unit || "", nf, false) + " · 完成 " + pct
-      : go.max ? "满刻度 " + scaled(max, m.decimals, m.unit || "", nf, false) + " · " + pct : "";
+    var caption = target ? "目标 " + scaled(target, m.decimals, m.unit || "", nf, (w.options.chart || {}).grouping) + " · 完成 " + pct
+      : go.max ? "满刻度 " + scaled(max, m.decimals, m.unit || "", nf, (w.options.chart || {}).grouping) + " · " + pct : "";
     if (caption) { var c = document.createElement("span"); c.textContent = caption; c.style.cssText = "font-size:11.5px;opacity:.75;white-space:nowrap"; center.appendChild(c); }
     wrap.appendChild(center);
     body.appendChild(wrap);

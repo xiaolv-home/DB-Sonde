@@ -9,14 +9,14 @@ export default function DatasetPicker({ datasetId, widget, onDataset, onChange }
   datasetId?: string;
   widget?: DashboardWidget;
   onDataset: (id: string) => void;
-  onChange: (widget: DashboardWidget) => void;
+  onChange?: (widget: DashboardWidget) => void;
 }) {
   const datasets = useDatasets((s) => s.datasets);
   const loaded = useDatasets((s) => s.loaded);
   const dataset = datasets.find((d) => d.id === datasetId);
   const choose = (id: string, close: () => void) => {
     close();
-    if (widget) {
+    if (widget && onChange) {
       if (id === widget.datasetId) return;
       // 换数据集:旧字段多半对不上了,留着只会查出一句报错
       const names = new Set(datasets.find((d) => d.id === id)?.fields.map((f) => f.name) ?? []);

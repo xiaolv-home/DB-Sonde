@@ -6,6 +6,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, ChevronRight, Loader2, Plus, Search } from "lucide-react";
+import Reveal from "./Reveal";
 import "./studio-kit.css";
 
 /* ── 浮层 ─────────────────────────────────────────────────────────── */
@@ -197,11 +198,11 @@ export function Section({ title, children, defaultOpen = true, aside, id }: {
   };
   return (
     <section className={`st-section ${open ? "open" : ""}`}>
-      <button type="button" className="st-section-head" onClick={toggle}>
-        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}<b>{title}</b>
+      <button type="button" className="st-section-head" onClick={toggle} aria-expanded={open}>
+        <ChevronRight size={13} /><b>{title}</b>
         {aside && <span className="st-section-aside">{aside}</span>}
       </button>
-      {open && <div className="st-section-body">{children}</div>}
+      <Reveal open={open}><div><div className="st-section-body">{children}</div></div></Reveal>
     </section>
   );
 }

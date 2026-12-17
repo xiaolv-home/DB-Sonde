@@ -1,0 +1,143 @@
+/* Workbench only. Keep static previews and offline documents independent. */
+.dashboard-workspace.st-studio {
+  min-width: 0;
+  container: workbench / inline-size;
+  --st-line: color-mix(in srgb, var(--border) 74%, transparent);
+}
+.st-studio .st-topbar {
+  min-height: 44px;
+  height: auto;
+  padding-block: 6px;
+  flex-wrap: wrap;
+  background: var(--surface);
+  border-color: var(--st-line);
+}
+.st-studio .st-doc-title { width: clamp(100px, 17cqw, 240px); }
+.st-studio .st-filterrail { background: var(--surface); min-height: 38px; }
+.st-navigator span, .st-load-progress, .st-group-item small {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-3);
+}
+.st-studio .st-body { min-width: 0; }
+.st-studio .st-canvas { background: var(--bg); padding: 14px; container: board / inline-size; }
+.st-studio .dash-canvas { background: transparent; border: 0; padding: 0; gap: 12px; min-height: 100%; }
+.st-studio .dash-tab-grid { position: relative; }
+.st-studio .dash-widget { border-color: var(--border); border-radius: 7px; transition: none; }
+.st-studio .dash-widget.selected, .st-studio .dash-widget.st-candidate {
+  outline: 2px solid color-mix(in srgb, var(--accent) 78%, var(--surface));
+  outline-offset: -1px;
+}
+.st-studio .dash-widget.selected > .dash-widget-header {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.st-studio .dash-widget-header { container: card-head / inline-size; border-color: var(--st-line); user-select: none; touch-action: none; }
+/* Hover tools overlay the title in both states, so it never reflows. */
+.st-card-actions {
+  position: absolute; right: 8px; display: flex; gap: 4px; align-items: center;
+  background: var(--surface); border-radius: var(--radius-sm); padding-inline: 2px;
+}
+.st-card-actions:empty { display: none; }
+.st-card-actions .icon-btn { flex: none; }
+.st-studio .dash-widget-header > svg { flex: none; }
+.st-studio .dash-widget:not(.st-expanded) > .dash-widget-header:not(:hover,:focus-within) > .st-card-actions {
+  opacity: 0; pointer-events: none;
+}
+@container card-head (max-width: 230px) {
+  .st-studio .dash-widget-header .st-card-actions {
+    right: 4px; max-width: calc(100% - 24px);
+    border: 1px solid var(--border); gap: 1px; padding: 1px; overflow-x: auto;
+  }
+}
+.st-studio .dash-widget:not(:hover,:focus-within,.selected) > .dash-resize { opacity: 0; }
+.st-studio[data-expanded] :is(.st-topbar, .st-body > .reveal),
+.st-studio[data-expanded] .st-canvas > :not(.dash-canvas),
+.st-studio[data-expanded] .dash-canvas > .dash-widget:not(.st-expanded) { display: none; }
+.st-studio[data-expanded] .dash-canvas { display: flex; height: 100%; min-height: 260px; }
+.st-studio .st-expanded { flex: 1; opacity: 1; }
+.st-studio .st-expanded .dash-widget-header { cursor: default; }
+.st-studio .st-expanded > .dash-widget-header .st-expand { color: var(--accent); }
+.st-studio .dash-resize { touch-action: none; }
+.st-studio .dash-widget-state.error { padding: 6px; align-items: center; font-size: 12px; }
+.st-studio .dash-widget-state.error span { overflow: auto; max-height: 100%; overflow-wrap: anywhere; flex: 1; }
+.st-studio .dash-widget-state.error button { flex: none; }
+.st-retry, .st-card-status {
+  display: inline-flex; align-items: center; gap: 5px;
+  color: var(--text-2); background: var(--surface); padding: 4px 8px;
+  border: 1px solid var(--border); font-size: 12px; border-radius: var(--radius-sm);
+}
+.st-retry, .st-card-status.stale { color: var(--amber); }
+.st-card-status { position: absolute; top: 0; right: 0; z-index: 6; }
+.st-card-status:not(.stale) { pointer-events: none; }
+.st-card-status.stale { padding: 2px 3px 2px 7px; }
+.st-studio .st-dragging { cursor: grabbing; user-select: none; }
+.st-snap-box {
+  position: absolute; inset: 0 auto auto 0; pointer-events: none; z-index: 60;
+  border: 1px solid var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border-radius: 6px; color: var(--accent); font-weight: 600; font-variant-numeric: tabular-nums;
+  display: grid; place-items: center; font-size: 12px; white-space: nowrap;
+}
+.st-snap-box[data-label]:not([data-label=""])::after {
+  content: attr(data-label); background: var(--surface); border: 1px solid var(--accent-border);
+  padding: 3px 7px; border-radius: var(--radius-sm);
+}
+.st-snap-box.marquee { border-radius: 1px; }
+.st-group-tools { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.st-group-tools button, .st-nav-item, .st-group-item {
+  border: 0; padding: 0 9px; display: flex; align-items: center; gap: 8px;
+  min-width: 0; width: 100%; background: transparent; height: 32px; color: var(--text-2);
+  font-size: 12.5px; border-radius: var(--radius-sm);
+}
+.st-group-tools button { border: 1px solid var(--border); justify-content: center; }
+.st-group-tools button:disabled { opacity: .45; cursor: default; }
+.st-group-tools button:enabled:hover, .st-nav-item:hover, .st-nav-item[aria-pressed=true] {
+  background: var(--accent-soft); color: var(--accent); border-color: var(--accent);
+}
+.st-insp-heading { color: var(--text); font-size: 13px; font-weight: 600; }
+.st-insp-hint { color: var(--text-3); font-size: 12px; line-height: 1.65; margin: 12px 0; }
+.st-inspector > .st-insp-hint { margin-inline: 12px; }
+.st-group-actions { display: flex; gap: 6px; padding-bottom: 12px; margin-bottom: 8px; border-bottom: 1px solid var(--border); }
+.st-group-actions button { flex: 1; }
+.st-nav-body { padding: 4px; }
+.st-nav-body .st-search { margin: 0 0 6px; display: flex; align-items: center; gap: 6px; }
+.st-nav-item span, .st-group-item span { flex: 1; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.st-nav-item small { color: var(--text-3); }
+.st-start { max-width: 760px; margin: clamp(28px, 9vh, 100px) auto 32px; padding: 0 16px; }
+.st-start header { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.st-start h2 { margin: 0; font-size: 21px; font-weight: 600; color: var(--text); }
+.st-start-fields { display: flex; gap: 12px; margin: 25px 0 18px; flex-wrap: wrap; }
+.st-start-fields label {
+  flex: 1 1 160px; min-width: 0; max-width: 320px; display: grid;
+  grid-template-columns: minmax(0,1fr); gap: 6px; font-size: 12px; color: var(--text-2);
+}
+.st-start-fields :is(select,.st-ds-pick) {
+  height: 34px; min-width: 0; width: 100%; font-size: 13px; background: var(--surface);
+  color: var(--text); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 0 10px;
+}
+.st-start-layouts { display: grid; grid-template-columns: repeat(3, minmax(0,1fr)); gap: 14px; }
+.st-start-layouts button {
+  display: flex; flex-direction: column; align-items: stretch; text-align: left;
+  padding: 12px; gap: 6px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border);
+  color: var(--text); min-width: 0;
+}
+.st-start-layouts button:hover, .st-start-fields :is(select,.st-ds-pick):hover { border-color: var(--accent); color: var(--accent); }
+.st-miniature { width: 100%; height: 118px; padding: 13px; color: var(--accent); background: var(--surface-2); border-radius: 4px; }
+.st-start-layouts strong { display: flex; justify-content: space-between; align-items: center; font-weight: 600; margin-top: 7px; font-size: 14px; }
+.st-start-layouts strong svg { color: var(--text-3); }
+.st-start-layouts span, .st-start p, .st-start-quick > span { color: var(--text-3); font-size: 12px; }
+.st-start-quick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--border); }
+.st-start-quick > span { margin-right: 5px; }
+@container board (max-width: 570px) {
+  .st-start-layouts { grid-template-columns: 1fr; gap: 8px; }
+  .st-start-layouts button { display: grid; grid-template-columns: 86px 1fr; column-gap: 12px; padding: 7px; }
+  .st-miniature { grid-row: span 2; height: 52px; padding: 5px; }
+  .st-start { margin-top: 18px; padding: 0; }
+  .st-studio .dash-canvas { gap: 7px; }
+}
+@container workbench (max-width: 920px) {
+  .st-studio .st-topbar { gap: 3px; padding-inline: 6px; }
+  .st-studio .st-topbar > .btn.sm { gap: 4px; padding-inline: 5px; }
+  .st-studio .st-doc-title { width: clamp(98px, 13cqw, 120px); }
+  .st-studio .st-inspector-rail { --rail-width: 276px; }
+  .st-studio .st-canvas { padding: 9px; }
+}

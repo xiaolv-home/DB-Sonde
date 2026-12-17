@@ -7,7 +7,7 @@
  *
  * 表达式存的是字段名(人看见的那个);换成表里的真实引用是取数时的事(domain.derivedExpr)。
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import { Loader2, Play, Plus, Search, X } from "lucide-react";
 import { api } from "../../../lib/api";
 import { useApp } from "../../../store/appStore";
@@ -19,7 +19,9 @@ import type { DbKind } from "../../../types";
 
 const SNIPPETS = ["+", "-", "*", "/", "(", ")", "ROUND(", "ABS(", "COALESCE(", "CASE WHEN ", " THEN ", " ELSE ", " END"];
 
-export default function DerivedDrawer({ dataset, kind, mode, editing, onSave, onClose }: {
+export default function DerivedDrawer({ ref, closing, dataset, kind, mode, editing, onSave, onClose }: {
+  ref: Ref<HTMLElement>;
+  closing: boolean;
   dataset: Dataset;
   kind: DbKind | undefined;
   mode: "calc" | "group";
@@ -110,7 +112,7 @@ export default function DerivedDrawer({ dataset, kind, mode, editing, onSave, on
           : grouping.buckets.some((b) => b.label.trim() && b.values.length) ? undefined : "至少要有一组:起个组名,再点几个取值进去";
 
   return (
-    <aside className="dst-drawer" role="dialog" aria-label={mode === "calc" ? "计算字段" : "分组字段"}>
+    <aside ref={ref} inert={closing} className="dst-drawer" role="dialog" aria-label={mode === "calc" ? "计算字段" : "分组字段"}>
       <header className="dst-drawer-head">
         <b>{editing ? "修改" : "新建"}{mode === "calc" ? "计算字段" : "分组字段"}</b>
         <button type="button" className="icon-btn" aria-label="关闭" onClick={onClose}><X size={15} /></button>

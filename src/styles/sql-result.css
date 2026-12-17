@@ -85,5 +85,8 @@
 }
 .results-body { flex: 1; min-height: 0; position: relative; }
 .results.collapsed { flex: 0 0 auto; height: auto; }
-.results.collapsed :is(.results-body, .execution-tabs, .result-set-tabs) { display: none; }
+.results.collapsed :is(.execution-tabs, .result-set-tabs),
+.results.collapsed:not([data-folding]) .results-body { display: none; }
+.results[data-folding] { overflow: clip; }
+.results.collapsed .results-body { pointer-events: none; }
 .pane-toggle { flex: 0 0 auto; margin-inline-start: 2px; }

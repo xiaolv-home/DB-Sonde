@@ -13,7 +13,7 @@ try {
   const outfile = join(dir, 'tests.cjs');
   buildSync({
     stdin: {
-      contents: "export {treeRows} from './src/components/treeRows'; export {useApp} from './src/store/appStore'; export {api} from './src/lib/api'; export {connKey, dbKey} from './src/store/stateKeys';",
+      contents: "export {treeRows} from './src/components/treeRows'; export {useApp} from './src/store/appStore'; export {api} from './src/lib/api'; export {connKey, dbKey, schemaKey} from './src/store/stateKeys';",
       resolveDir: resolve('.'),
       loader: 'ts',
     },
@@ -30,7 +30,7 @@ try {
     removeItem: (k) => storage.delete(k),
   };
   globalThis.document = { documentElement: { setAttribute() {}, lang: '' } };
-  const { useApp, api, connKey, dbKey, treeRows } = createRequire(import.meta.url)(outfile);
+  const { useApp, api, connKey, dbKey, schemaKey, treeRows } = createRequire(import.meta.url)(outfile);
   const branch = (key, childKeys = [], expanded = true) => ({key, childKeys, expanded});
   const sample = { root: branch('root', ['b','missing','a']), a: branch('a'), b: branch('b', ['c']), c: branch('c') };
   const visible = (hidden, show = false) => treeRows(['root'], sample, hidden, show);
@@ -190,7 +190,64 @@ try {
   assert.equal(updated[tablesFolderKey].expanded, false);
   assert.match(useApp.getState().tabs.find(t => t.id === tabId).error, /bad statement/);
 
-  console.log('tree stability: in-place drop and non-destructive refresh passed');
+  // Missing routine privileges must not hide tables, views or a previously opened column.
+  const notices = [];
+  useApp.setState({ showToast: toast => notices.push(toast.text) });
+  const fresh = dbKey(connId, 'fresh');
+  const view = fresh + '/t:monthly';
+  const column = view + '/col:monthly_id';
+  const routines = fresh + '/f:procedures';
+  const views = fresh + '/f:views';
+  api.listTables = async () => [{ name: 'monthly', kind: 'view' }, { name: 'orders', kind: 'table' }];
+  api.listRoutines = async () => { throw Error('routine access denied'); };
+  await useApp.getState().toggleNode(fresh);
+  assert.match(notices.at(-1), /routine access denied/);
+  assert.deepEqual(useApp.getState().nodes[views].childKeys, [view]);
+  assert.equal(useApp.getState().nodes[routines].label, '存储过程 (—)');
+  useApp.getState().setLanguage('en');
+  assert.match(useApp.getState().nodes[routines].label, /—/);
+  await useApp.getState().toggleNode(view);
+  useApp.getState().selectNode(column);
+  assert(useApp.getState().nodes[column]);
+
+  api.listTables = async () => { throw Error('view access denied'); };
+  api.listRoutines = async () => [{ name: 'report', kind: 'procedure' }];
+  await useApp.getState().refreshNode(fresh);
+  assert.match(notices.at(-1), /view access denied/);
+  assert.equal(useApp.getState().nodes[view].expanded, true);
+  assert(useApp.getState().nodes[column]);
+  assert.equal(useApp.getState().selectedKey, column);
+  assert.deepEqual(useApp.getState().nodes[routines].childKeys, [fresh + '/r:procedure:report']);
+  api.listRoutines = async () => { throw Error('both unavailable'); };
+  await useApp.getState().refreshNode(fresh);
+  assert.match(notices.at(-1), /both unavailable/);
+  assert(useApp.getState().nodes[column]);
+  assert.equal(useApp.getState().nodes[fresh].loading, false);
+  api.listTables = async () => [];
+  await useApp.getState().refreshNode(views);
+  assert.equal(useApp.getState().nodes[views].childKeys.length, 0);
+  assert.equal(useApp.getState().nodes[column], undefined);
+  assert.equal(useApp.getState().selectedKey, undefined);
+  assert(useApp.getState().nodes[fresh + '/r:procedure:report']);
+
+  // The same partial failure and recovery must work one level down in a schema.
+  const schema = schemaKey(connId, 'empty_database', 'sales');
+  useApp.setState({ meta: { [connId]: { kind: 'postgres', hasSchemas: true } } });
+  api.listSchemas = async () => ['sales'];
+  api.listTables = async (_, db, namespace) => {
+    assert.equal(namespace, 'sales');
+    assert.equal(db, 'empty_database');
+    return [{ name: 'live', kind: 'view' }];
+  };
+  await useApp.getState().toggleNode(dbKey(connId, 'empty_database'));
+  await useApp.getState().toggleNode(schema);
+  assert.equal(useApp.getState().nodes[schema + '/t:live'].kind, 'view');
+  assert.equal(useApp.getState().nodes[schema + '/f:functions'].loaded, false);
+  api.listRoutines = async () => [];
+  await useApp.getState().refreshNode(schema);
+  assert.equal(useApp.getState().nodes[schema + '/f:functions'].loaded, true);
+  assert.match(useApp.getState().nodes[schema + '/f:functions'].label, /\(0\)/);
+  console.log('tree stability: in-place drop, partial catalogue failures and recovery passed');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

@@ -1,3 +1,4 @@
+import { usePaneCollapse } from "../hooks/usePaneCollapse";
 import {
   Braces,
   ChevronDown,
@@ -74,12 +75,14 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
     !!connection && connection === tab.resultConnection && tab.database === tab.tableContext.database &&
     tab.sql.trim() === tab.tableContext.previewSql.trim() &&
     matchesPreviewExecution(executedSql, tab.tableContext.previewSql, useApp.getState().meta[tab.connId]?.kind);
+  const { pane, bar } = usePaneCollapse(collapsed, height);
   const keepGrid = useContext(GridWindowEnabled);
   const result = useMemo(() => keepGrid && rawResult && !editablePreview
     ? applySortFilter(rawResult, resultSort, resultFilters) : rawResult,
     [keepGrid, rawResult, editablePreview, resultSort, resultFilters]);
   return (
     <div
+      ref={pane}
       className={`results${collapsed ? " collapsed" : ""}`}
       style={collapsed ? undefined : { height, flex: `0 0 ${height}px` }}
     >
@@ -100,7 +103,7 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
           ))}
         </div>
       )}
-      <div className="results-bar">
+      <div ref={bar} className="results-bar">
         {tab.rolledBack && <span className="muted" role="status">{t("tx.reviewRollback")}</span>}
         <div className="results-views">
           <button

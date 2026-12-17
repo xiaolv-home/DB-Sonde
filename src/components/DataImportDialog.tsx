@@ -1,3 +1,4 @@
+import { useDismissTransition } from "../hooks/useDismissTransition";
 import { AlertTriangle, CheckCircle2, FileSpreadsheet, Loader2, Upload, X } from "lucide-react";
 import { inferLogicalFromDbType, sanitizeIdentifier } from "../lib/tabularImport";
 
@@ -5,6 +6,7 @@ import { useDataImport, type ImportProps } from "./useDataImport";
 
 export default function DataImportDialog(props: ImportProps) {
   const { database, schema = "", onClose } = props;
+  const { ref, closing, dismiss } = useDismissTransition(onClose);
   const {
     t, confirmDialog, connName, fileInputRef, importingRef, fileName, firstRowIsHeader,
     setFirstRowIsHeader, sheets, sheetIdx, setSheetIdx, mode, setMode, targetTable,
@@ -12,9 +14,9 @@ export default function DataImportDialog(props: ImportProps) {
     mappings, showDdlPreview, setShowDdlPreview, parsing, importing, dragActive, setDragActive,
     error, activeSheet, handleFile, ddlPreview, updateMapping, replaceAllowed, atomic,
     canImport, runImport,
-  } = useDataImport(props);
+  } = useDataImport(props, dismiss);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => !importingRef.current && e.target === e.currentTarget && onClose()}>
+    <div ref={ref} inert={closing} className="modal-backdrop" onMouseDown={(e) => !importingRef.current && e.target === e.currentTarget && dismiss()}>
       <div
         className="modal"
         role="dialog"
@@ -40,7 +42,7 @@ export default function DataImportDialog(props: ImportProps) {
             className="icon-btn"
             style={{ marginLeft: "auto" }}
             disabled={importing}
-            onClick={onClose}
+            onClick={dismiss}
             aria-label="关闭"
           >
             <X size={18} />
@@ -372,7 +374,7 @@ export default function DataImportDialog(props: ImportProps) {
             <CheckCircle2 size={14} style={{ color: "var(--green)" }} />
             {atomic ? t("import.atomic") : t("import.partial")}
           </span>
-          <button className="btn" disabled={importing} onClick={onClose}>
+          <button className="btn" disabled={importing} onClick={dismiss}>
             取消
           </button>
           <button

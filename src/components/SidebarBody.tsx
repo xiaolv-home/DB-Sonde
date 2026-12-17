@@ -1,3 +1,4 @@
+import { usePanelSwitch } from "../hooks/usePanelSwitch";
 import { useLayoutEffect, useMemo, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { useApp, type TreeNode } from "../store/appStore";
 import TreeRow from "./TreeRow";
@@ -18,6 +19,7 @@ interface Props {
 const rowStyle = { "--tree-row-height": TREE_ROW_HEIGHT + "px" } as CSSProperties;
 
 export default function SidebarBody({ viewport, positions, section, showTree, onContext, children }: Props) {
+  usePanelSwitch(section, viewport);
   const roots = useApp(s => showTree ? s.rootKeys : null);
   const nodes = useApp(s => showTree ? s.nodes : null);
   const hidden = useApp(s => s.hiddenKeys);

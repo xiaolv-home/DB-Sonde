@@ -2,6 +2,7 @@ import { getStoredLanguage, translate } from "../i18n";
 import { readStoredText, writeStoredText } from "../lib/jsonStorage";
 import { acceptsPaneHeight, clampPaneHeight, PY_OUTPUT_MIN_HEIGHT, RESULT_MIN_HEIGHT } from "../lib/paneSizes";
 import type { AppSlice } from "./appTypes";
+import { folderLabel } from "./treeModel";
 import {
   DEFAULT_SYNTAX_THEME,
   applySyntaxTheme,
@@ -89,7 +90,7 @@ export const createShellSlice: ShellSlice = (set, get) => ({
                     key,
                     {
                         ...node,
-                        label: `${translate(language, `folder.${node.folderType}`)} (${node.childKeys.length})`,
+                        label: folderLabel(language, node.folderType, node.loaded ? node.childKeys.length : undefined),
                     },
                 ];
             }));

@@ -1,3 +1,4 @@
+import { usePanelSwitch } from "../../hooks/usePanelSwitch";
 import { useDismissTransition } from "../../hooks/useDismissTransition";
 import { useCloudSettingsDraft, useEndpointSettingsDraft } from "./useCloudSettingsDraft";
 import { useEffect, useRef, useState } from "react";
@@ -174,6 +175,7 @@ export default function AiSettings() {
   const localDraft = useEndpointSettingsDraft("local");
   const activeDraft = config.provider === "local" ? localDraft : config.provider === "cloud" ? cloudDraft : null;
   const { ref, closing, dismiss } = useDismissTransition(close);
+  const providerBody = usePanelSwitch(config.provider);
   const saveActive = () => activeDraft?.save() ?? Promise.resolve(true);
   const requestClose = () => { void saveActive().then(ok => { if (ok) dismiss(); }); };
 
@@ -194,7 +196,7 @@ export default function AiSettings() {
         <div className="modal-head">
           <h3>{t("settings")}</h3>
         </div>
-        <div className="modal-body">
+        <div className="modal-body" ref={providerBody}>
           {configError && <div className="ai-inline-blocked" role="alert">{configError}</div>}
           <div className="form-row">
             <label>{t("provider")}</label>
@@ -320,40 +322,42 @@ export default function AiSettings() {
           {/* Role preferences are explained by the same policy used for requests. */}
           <details className="ai-roles">
             <summary>分析助手 · 分角色选模型</summary>
-            <p className="ai-roles-hint">
-              可以按任务指定模型来源。未指定时，分析、设计和检查优先使用已配置的云端模型，
-              范围解析和文本归一化优先使用已配置的本地模型；对应来源未配置时使用全局选择。
-              实际使用的来源显示在下方；分析工作台的单次模型选择会覆盖本次分析、设计和复核。
-            </p>
-            <div className="ai-roles-now">
-              {routingSummary(config).map((r) => (
-                <span key={r.role} className={`ai-role-chip ${r.provider}`}>
-                  {ROLE_LABEL[r.role]} → {PROVIDER_LABEL[r.provider]}
-                  <small>{r.reason}</small>
-                </span>
+            <div className="disclosure-body">
+              <p className="ai-roles-hint">
+                可以按任务指定模型来源。未指定时，分析、设计和检查优先使用已配置的云端模型，
+                范围解析和文本归一化优先使用已配置的本地模型；对应来源未配置时使用全局选择。
+                实际使用的来源显示在下方；分析工作台的单次模型选择会覆盖本次分析、设计和复核。
+              </p>
+              <div className="ai-roles-now">
+                {routingSummary(config).map((r) => (
+                  <span key={r.role} className={`ai-role-chip ${r.provider}`}>
+                    {ROLE_LABEL[r.role]} → {PROVIDER_LABEL[r.provider]}
+                    <small>{r.reason}</small>
+                  </span>
+                ))}
+              </div>
+              {AGENT_ROLES.map((role) => (
+                <div className="field-row" key={role.id}>
+                  <label>{role.label}</label>
+                  <select
+                    value={config.agentRoles?.[role.id] ?? ""}
+                    onChange={(e) =>
+                      update({
+                        agentRoles: {
+                          ...(config.agentRoles ?? {}),
+                          [role.id]: e.target.value ? (e.target.value as AiProvider) : undefined,
+                        },
+                      })
+                    }
+                  >
+                    <option value="">跟随全局</option>
+                    <option value="local">本地端点</option>
+                    <option value="cloud">云端 API</option>
+                    <option value="builtin">内置模型</option>
+                  </select>
+                </div>
               ))}
             </div>
-            {AGENT_ROLES.map((role) => (
-              <div className="field-row" key={role.id}>
-                <label>{role.label}</label>
-                <select
-                  value={config.agentRoles?.[role.id] ?? ""}
-                  onChange={(e) =>
-                    update({
-                      agentRoles: {
-                        ...(config.agentRoles ?? {}),
-                        [role.id]: e.target.value ? (e.target.value as AiProvider) : undefined,
-                      },
-                    })
-                  }
-                >
-                  <option value="">跟随全局</option>
-                  <option value="local">本地端点</option>
-                  <option value="cloud">云端 API</option>
-                  <option value="builtin">内置模型</option>
-                </select>
-              </div>
-            ))}
           </details>
         </div>
         <div className="modal-foot">

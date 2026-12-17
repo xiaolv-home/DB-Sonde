@@ -179,6 +179,7 @@ export function semanticDefinitions(ds: DashboardDataset, metrics: Metric[]): Da
 export function resolveSemanticDocument(doc: DashboardDocument, metrics: Metric[]): DashboardDocument {
   const semantic = doc.widgets.filter((w) => w.datasetId.startsWith("semantic:") && w.type !== "text" && w.type !== "container");
   // 组件锁定数据范围时,用组件自己的日期覆盖全局,并把维度锁定值作为 IN 筛选烘进 scope。
+  if (!semantic.length && !doc.datasets.some(d => d.metricIds) && !doc.metrics.some(m => m.datasetId.startsWith("semantic:"))) return doc;
   const datasets = semantic.map((w) => {
     const lock = w.options.lockedScope;
     if (!lock) return semanticDataset(w, metrics, doc.metricScope);

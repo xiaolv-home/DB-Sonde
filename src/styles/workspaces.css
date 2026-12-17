@@ -100,6 +100,8 @@
   overflow: auto;
   position: relative;
 }
+.object-grid-extent,
+.object-grid { --object-header-height: 32px; }
 .object-grid {
   width: 100%;
   min-width: 640px;
@@ -123,7 +125,7 @@
   position: sticky;
   top: 0;
   z-index: 2;
-  height: 32px;
+  height: var(--object-header-height);
   padding: 0 11px;
   border-right: 1px solid var(--divider);
   border-bottom: 1px solid var(--divider);

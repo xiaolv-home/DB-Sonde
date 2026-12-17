@@ -1,3 +1,4 @@
+import { usePaneCollapse } from "../hooks/usePaneCollapse";
 import { saveScript } from "../lib/scriptWrites";
 import { useI18n } from "../hooks/useI18n";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
@@ -117,6 +118,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
   const [pkgInitial, setPkgInitial] = useState<string | undefined>();
   const outHeight = useApp((s) => s.pyOutputHeight);
   const outCollapsed = useApp((s) => s.pyOutputCollapsed);
+  const { pane, bar } = usePaneCollapse(outCollapsed, outHeight);
   const outResizer = useDrag("y", {
     start: () => useApp.getState().pyOutputHeight,
     move: (startHeight, delta) => useApp.getState().setPyOutputHeight(startHeight - delta),
@@ -475,10 +477,11 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
       />
 
       <div
+        ref={pane}
         className={`py-output${outCollapsed ? " collapsed" : ""}`}
         style={outCollapsed ? undefined : { height: outHeight, flex: `0 0 ${outHeight}px` }}
       >
-        <div className="py-out-head">
+        <div ref={bar} className="py-out-head">
           <span>输出{outCollapsed && out.length > 0 ? ` · ${out.length} 行` : ""}</span>
           <div className="py-out-head-actions">
             {out.length > 0 && (

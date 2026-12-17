@@ -129,7 +129,7 @@ export default function StylePanel({ widget, dataset, onChange }: {
             <CommitInput value={nf.prefix ?? ""} placeholder="¥" onCommit={(v) => set({ numberFormat: { ...nf, prefix: v || undefined } })} />
             <CommitInput value={nf.suffix ?? ""} placeholder="自动" onCommit={(v) => set({ numberFormat: { ...nf, suffix: v || undefined } })} />
           </Row>
-          {t !== "kpi" && t !== "gauge" && <Toggle checked={grouping} onChange={(v) => (t === "table" ? table({ grouping: v }) : chart({ grouping: v }))} label="千位分隔符" hint="12,345 而不是 12345" />}
+          <Toggle checked={grouping} onChange={(v) => (t === "table" ? table({ grouping: v }) : chart({ grouping: v }))} label="千位分隔符" hint="例如 12,345" />
         </Section>
       )}
 

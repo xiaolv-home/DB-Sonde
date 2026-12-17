@@ -1,3 +1,4 @@
+import Reveal from "../../components/Reveal";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 import { resolveSemanticDocument } from "./semantic";
@@ -10,7 +11,7 @@ import { refineAnalysisDashboard } from "./refineAnalysisDashboard";
 import AiProvenanceBanner from "./components/AiProvenanceBanner";
 import { defaultMetricScope } from "../metrics/queryPlan";
 import { isStaticWidget, placeWidget } from "./domain";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import type { DashboardTab } from "../../store/appStore";
 import { useApp } from "../../store/appStore";
@@ -27,19 +28,25 @@ import {
 import { useMetrics } from "../metrics/metricsStore";
 import { dashboardRepository } from "./repository";
 import { api } from "../../lib/api";
-import { useDatasetRuntime, useFilteredRuntime, useDashboardVersions, useComparisonRuntime, useDrillRuntime, useComponentRuntime, mergeCanvasRuntime, nextDrillPath, type ComponentFilterValue, type ComponentFilterValueMap, type DrillPathMap } from "./useDashboardRuntime";
+import { useDashboardRuntime, nextDrillPath, type ComponentFilterValue, type ComponentFilterValueMap, type DrillPathMap } from "./useDashboardRuntime";
 import DashboardCanvas from "./components/DashboardCanvas";
 import FieldPanel from "./studio/FieldPanel";
 import Inspector from "./studio/Inspector";
+import { useInspectorVisibility } from "./studio/inspectorVisibility";
 import { FilterRail, TopBar } from "./studio/StudioBar";
 import { addToShelf, targetShelf, widgetFromField } from "./studio/smart";
 import { endFieldDrag, readDrag } from "./studio/Shelf";
 import type { TableLayoutChange } from "./tableLayout";
 import { nanoid } from "nanoid";
 import "./studio/studio.css";
+import "./studio/workbench.css";
+import { useCanvasSelection } from "./studio/useCanvasSelection";
+import GroupInspector from "./studio/GroupInspector";
+import WidgetNavigator from "./studio/WidgetNavigator";
+import DashboardStart from "./studio/DashboardStart";
 import { useI18n } from "../../hooks/useI18n";
 import { useConfirm } from "../../components/useConfirm";
-import { activeDashboardFilters, type DashboardFilterValues } from "./filtering";
+import { type DashboardFilterValues } from "./filtering";
 import { useDashboardHistory } from "./useDashboardHistory";
 
 export default function DashboardWorkspace({ tab, active = true }: { tab: DashboardTab; active?: boolean }) {
@@ -49,19 +56,21 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   const [documents, setDocuments] = useState<DashboardDocument[]>([]);
   const [storedDocument, setDocument] = useState<DashboardDocument>();
   const document = useMemo(() => storedDocument ? resolveSemanticDocument(storedDocument, centralMetrics) : undefined, [storedDocument, centralMetrics]);
-  const [selectedWidgetId, setSelectedWidgetId] = useState<string>();
+  const rootRef = useRef<HTMLDivElement>(null);
   const [filterValues, setFilterValues] = useState<DashboardFilterValues>({});
   const [componentFilterValues, setComponentFilterValues] = useState<ComponentFilterValueMap>({});
   const [drill, setDrill] = useState<DashboardDrillFilter>();
   const [loading, setLoading] = useState(true);
+  const [openError, setOpenError] = useState<string>();
+  const [openAttempt, setOpenAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [exportingHtml, setExportingHtml] = useState(false);
-  const [, setSelectedRevision] = useState<number>();
   const [runtimeRevision, setRuntimeRevision] = useState(0);
   const [dirty, setDirty] = useState(false);
   useUnsavedChanges(tab.id, dirty);
   const [preview, setPreview] = useState(false);
   const [fieldsOpen, setFieldsOpen] = useState(false);
+  const inspector = useInspectorVisibility();
   /** 没选组件时字段面板浏览的数据集;新加的组件也默认用它,点开就能加字段。 */
   const [browseDatasetId, setBrowseDatasetId] = useState<string>();
   const editVersion = useRef(0);
@@ -73,7 +82,8 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     canUndo,
     clearHistory,
     currentDocument,
-    rememberCurrent,
+    canRedo,
+    redo: redoHistory,
     undo: undoHistory,
     updateDocument,
   } = useDashboardHistory(document, setDocument, markDirty);
@@ -93,33 +103,32 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     const kindOf = (connectionId: string) => connections.find((c) => c.id === connectionId)?.kind;
     const compiled = reuseUnchanged(
       compiledRef.current,
-      resolveWidgetDatasets(document.widgets, globalDatasets, kindOf, document.metricScope, document.datasets),
+      resolveWidgetDatasets(document.widgets, globalDatasets, kindOf, document.metricScope, document.datasets, compiledRef.current),
     );
     compiledRef.current = compiled;
     return { ...document, datasets: compiled };
   }, [document, globalDatasets, connections]);
 
-  const [runtime, setRuntime] = useDatasetRuntime(runtimeDocument, centralMetrics, runtimeRevision, t);
-  const [filteredRuntime, setFilteredRuntime] = useFilteredRuntime(runtimeDocument, filterValues, drill, runtimeRevision, t);
-  const [, setVersions] = useDashboardVersions(document?.id);
-  // 多级下钻路径(按 widgetId)。UI 态,不持久化。
   const [drillPaths, setDrillPaths] = useState<DrillPathMap>({});
-  const drillRuntime = useDrillRuntime(runtimeDocument, filterValues, drillPaths, runtimeRevision, t);
-  const componentRuntime = useComponentRuntime(runtimeDocument, filterValues, componentFilterValues, drillPaths, runtimeRevision, t);
-  const comparisonRuntime = useComparisonRuntime(runtimeDocument, filterValues, componentFilterValues, runtimeRevision, t);
-  const drillDown = (widgetId: string, value: string) => {
-    const widget = document?.widgets.find((w) => w.id === widgetId);
+  const { runtime: canvasRuntime, retry } = useDashboardRuntime(
+    runtimeDocument, centralMetrics, runtimeRevision, t, filterValues, drill, componentFilterValues, drillPaths, preview,
+  );
+  const drillDown = useCallback((widgetId: string, value: string) => {
+    const widget = currentDocument()?.widgets.find(w => w.id === widgetId);
     const dims = widget?.options.chart?.drillDimensions ?? [];
-    // 点中的值属于「这个组件现在按什么分组」,不是下钻链里的某一层。
     const bound = widget?.bindings.dimensions?.[0] ?? widget?.bindings.dimension ?? "";
-    const next = nextDrillPath(dims, drillPaths[widgetId] ?? [], value, bound);
-    if (next) setDrillPaths((current) => ({ ...current, [widgetId]: next }));
-  };
-  const drillTo = (widgetId: string, level: number) =>
-    setDrillPaths((current) => ({ ...current, [widgetId]: (current[widgetId] ?? []).slice(0, level) }));
+    setDrillPaths(current => {
+      const next = nextDrillPath(dims, current[widgetId] ?? [], value, bound);
+      return next ? { ...current, [widgetId]: next } : current;
+    });
+  }, [currentDocument]);
+  const drillTo = useCallback((widgetId: string, level: number) =>
+    setDrillPaths(current => ({ ...current, [widgetId]: (current[widgetId] ?? []).slice(0, level) })), []);
 
   useEffect(() => {
     let cancelled = false;
+    setOpenError(undefined);
+    setLoading(true);
     dashboardRepository.list()
       .then((items) => {
         if (cancelled) return;
@@ -142,14 +151,14 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
           ? { documentId: selected.id, title: selected.title }
           : { title: selected.title });
       })
-      .catch((error) => useApp.getState().showToast({ kind: "error", text: String(error) }))
+      .catch(error => { if (!cancelled) setOpenError(String(error) || "读取失败"); })
       .finally(() => !cancelled && setLoading(false));
     return () => { cancelled = true; };
     /* 只认 tab.id。tab.documentId 是这个 effect 自己在末尾写上去的(新建的白板
        落到标签页上),列进依赖就会立刻再跑一遍、把刚建的板子覆盖掉。
        t 是 i18n 取词函数,只用来给白板起个默认名,不该触发重新加载。 */
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab.id]);
+  }, [tab.id, openAttempt]);
 
   const refreshDashboard = useCallback(() => {
     clearQueryCache();
@@ -157,7 +166,28 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   }, []);
   useVisibleInterval(refreshDashboard, active && document?.refreshInterval ? document.refreshInterval * 1000 : null);
 
-  const selectedWidget = document?.widgets.find((item) => item.id === selectedWidgetId);
+  // Magnify the mounted card in place. Keep table state, chart instances
+  // and data intact. Scroll restoration runs before the next paint.
+  const canvasRef = useRef<HTMLElement>(null);
+  const [expanded, setExpanded] = useState<string>();
+  const restoreScroll = useRef<{ top: number; left: number } | null>(null);
+  const expand = (id?: string) => {
+    const el = canvasRef.current;
+    if (el && id) restoreScroll.current = { top: el.scrollTop, left: el.scrollLeft };
+    setExpanded(id);
+  };
+  useLayoutEffect(() => {
+    const el = canvasRef.current;
+    if (!el || !restoreScroll.current) return;
+    if (expanded) el.scrollTo(0, 0);
+    else {
+      el.scrollTo(restoreScroll.current);
+      restoreScroll.current = null;
+    }
+  }, [expanded]);
+
+  const group = useCanvasSelection(document?.widgets, updateDocument, rootRef);
+  const { selectedWidget, select: setSelectedWidgetId } = group;
 
   const updateTable = useCallback<TableLayoutChange>((id, patch) => {
     updateDocument((current) => {
@@ -167,16 +197,15 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     });
   }, [updateDocument]);
 
-  const undo = () => {
-    if (!undoHistory()) return;
-    setSelectedWidgetId(undefined);
-    useApp.getState().showToast({ kind: "success", text: t("dashboard.undone") });
+  const travel = (redo = false) => {
+    const restored = redo ? redoHistory() : undoHistory();
+    if (!restored) return;
+    if (restored.title !== document?.title) useApp.getState().updateDashboardTab(tab.id, { title: restored.title });
+    group.setIds(ids => ids.filter(id => restored.widgets.some(w => w.id === id)));
   };
 
-  const updateWidget = (widget: DashboardWidget, record = true) =>
-    updateDocument((current) => service.updateWidget(current, widget), record);
-
-  // 新建组件默认绑定的指标:优先当前选中,否则第一个启用的中心指标。
+  const updateWidget = (widget: DashboardWidget) =>
+    updateDocument((current) => service.updateWidget(current, widget));
 
   /* 下面这些动作的文档改写逻辑都搬进了 dashboardService(纯函数,可单测、
      可被 AI Agent 的 Tool 调用)。组件这里只留 UI 编排:翻译标题、选中新对象、
@@ -207,7 +236,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
         type, title: widgetTitle(type, t),
         datasetId: isStaticWidget(type) ? undefined : lastDatasetId(),
       }),
-      setSelectedWidgetId,
+      group.locate,
     );
 
   /** 新组件默认用哪个数据集:正在浏览的,其次是看板里最近一个组件用的。 */
@@ -262,7 +291,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     if (type === "container") return;
     runEdit(
       (doc) => service.addWidget(doc, { type, title: widgetTitle(type, t), parentId, tabId }),
-      setSelectedWidgetId,
+      group.locate,
     );
   };
 
@@ -271,13 +300,13 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     if (!source) return;
     runEdit(
       (doc) => service.duplicateWidget(doc, id, t("dashboard.copyName", { name: source.title })),
-      setSelectedWidgetId,
+      group.locate,
     );
   };
 
   const toggleWidget = (id: string) => updateDocument((current) => service.toggleWidget(current, id));
 
-  const deleteWidget = (id: string) => updateDocument((current) => service.deleteWidget(current, id));
+  const deleteWidget = (id: string) => group.remove([id]);
 
   const save = async () => {
     // ⌘S 可能在尺寸输入框仍有焦点时触发，失焦提交后读取最新文档。
@@ -299,7 +328,6 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
       if (savingVersion !== editVersion.current || snapshot.id !== currentDocument()?.id) return;
       setDocument(saved);
       setDirty(false);
-      clearHistory();
       useApp.getState().updateDashboardTab(tab.id, { documentId: saved.id, title: saved.title });
       useApp.getState().showToast({ kind: "success", text: t("dashboard.saved") });
     } catch (error) {
@@ -320,12 +348,9 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
    * 残留进新文档,而且看起来一切正常。合成一个入口。
    */
   const openDocument = (next: DashboardDocument, opts: { dirty: boolean }) => {
+    editVersion.current++;
     setDocument(next);
     setSelectedWidgetId(undefined);
-    setRuntime({});
-    setFilteredRuntime({});
-    setVersions([]);
-    setSelectedRevision(undefined);
     setFilterValues(Object.fromEntries((next.filters ?? []).map((filter) => [filter.id, filter.defaultValue ?? ""])));
     setDrill(undefined);
     setDrillPaths({});
@@ -348,7 +373,6 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     openDocument(createDashboard(t("dashboard.untitled")), { dirty: true });
   };
 
-  const rootRef = useRef<HTMLDivElement>(null);
   const [storagePath, setStoragePath] = useState("");
   useEffect(() => { void api.dashboardStoragePath().then(setStoragePath).catch(() => setStoragePath("")); }, []);
 
@@ -395,7 +419,8 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     }
   };
 
-  const importJson = () => {
+  const importJson = async () => {
+    if (dirty && !(await askConfirm(t("dashboard.confirmSwitch"), t("dashboard.unsaved"), "放弃修改"))) return;
     void transfer.pickDashboardFile()
       .then((picked) => {
         if (!picked) return;
@@ -407,17 +432,6 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
       .catch((error) => useApp.getState().showToast({ kind: "error", text: `导入失败:${String(error)}` }));
   };
 
-  const canvasRuntime = useMemo(() => {
-    if (!runtimeDocument) return runtime;
-    /* 这里必须用编译后的文档:运行时结果是按编译出的数据集(每个组件一份)存的,而原始
-       文档里 datasets 是空的 —— 拿它来合,合出来就是一张空表,每个组件都取不到数据,
-       画布上永远停在「运行数据集并绑定字段后显示」。 */
-    return mergeCanvasRuntime(
-      runtimeDocument,
-      { runtime, filteredRuntime, drillRuntime, componentRuntime, comparisonRuntime },
-      (dataset) => activeDashboardFilters(dataset, runtimeDocument.filters, filterValues, drill),
-    );
-  }, [runtimeDocument, runtime, filteredRuntime, comparisonRuntime, drillRuntime, componentRuntime, filterValues, drill]);
   /* 键盘:⌘S 存、⌘Z 撤销、⌘E 切预览、⌘D 复制、⌫ 删选中的组件、Esc 取消选中。
      在输入框里打字时只认 ⌘S —— 别的键是给文字用的。 */
   const onKey = (event: React.KeyboardEvent) => {
@@ -430,18 +444,42 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
       void save();
       return;
     }
+    if (event.defaultPrevented || event.nativeEvent.isComposing) return;
+    if (expanded) {
+      if (event.key === "Escape") { event.preventDefault(); expand(); }
+      return;
+    }
     if (typing) return;
-    if (mod && key === "z" && !event.shiftKey && !preview) { event.preventDefault(); undo(); }
-    else if (mod && key === "e") { event.preventDefault(); setSelectedWidgetId(undefined); setPreview((v) => !v); }
-    else if (mod && key === "d" && selectedWidgetId && !preview) { event.preventDefault(); duplicateWidget(selectedWidgetId); }
-    else if ((event.key === "Backspace" || event.key === "Delete") && selectedWidgetId && !preview) { event.preventDefault(); deleteWidget(selectedWidgetId); setSelectedWidgetId(undefined); }
-    else if (event.key === "Escape" && selectedWidgetId) setSelectedWidgetId(undefined);
+    if (mod && key === "e") { event.preventDefault(); setPreview(v => !v); return; }
+    if (preview || !event.currentTarget.contains(event.target as Node)) return;
+    const arrows: Record<string, [number, number]> = {
+      ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1],
+    };
+    if (mod && (key === "z" || key === "y")) {
+      event.preventDefault();
+      travel(key === "y" || event.shiftKey);
+    } else if (mod && key === "a") {
+      event.preventDefault(); group.all();
+    } else if (group.selection.length) {
+      if (mod && key === "d") { event.preventDefault(); group.duplicate(); }
+      else if (event.key === "Backspace" || event.key === "Delete") { event.preventDefault(); group.remove(); }
+      else if (event.key === "Escape") setSelectedWidgetId(undefined);
+      else if (arrows[event.key] && !mod && !event.altKey && !(event.target as HTMLElement).closest('[role="tablist"], [role="slider"], .st-inspector')) {
+        event.preventDefault();
+        const [dx, dy] = arrows[event.key];
+        group.layout(group.selection, { dx, dy, resize: event.shiftKey && group.selection.length === 1 });
+      }
+    }
   };
 
+  if (openError) return <div className="object-state" role="alert">
+    <span>无法打开看板</span><small>{openError}</small>
+    <button className="btn sm" onClick={() => setOpenAttempt(n => n + 1)}>重新加载</button>
+  </div>;
   if (loading || !document) return <div className="object-state"><Loader2 size={18} className="spin" />{t("dashboard.loading")}</div>;
 
   return (
-    <div className={`dashboard-workspace st-studio ${preview ? "preview" : ""}`} onKeyDown={onKey} tabIndex={-1} ref={rootRef}>
+    <div className={`dashboard-workspace st-studio ${preview ? "preview" : ""}`} data-expanded={expanded ? "true" : undefined} onKeyDown={onKey} tabIndex={-1} ref={rootRef}>
       <TopBar
         document={document}
         documents={documents}
@@ -455,11 +493,18 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
         onSelectDocument={(id) => void selectDocument(id)}
         onNewDocument={() => void newDocument()}
         onDuplicateDocument={() => openDocument({ ...structuredClone(document), id: `dashboard-${nanoid(10)}`, title: `${document.title} 副本`, revision: 1, status: "draft", updatedAt: new Date().toISOString() }, { dirty: true })}
+        inspectorOpen={inspector.open}
+        onToggleInspector={inspector.toggle}
         fieldsOpen={fieldsOpen}
         onToggleFields={() => setFieldsOpen((open) => !open)}
         onAddWidget={addWidget}
-        onPreview={() => { setSelectedWidgetId(undefined); setPreview((value) => !value); }}
-        onUndo={undo}
+        onPreview={() => setPreview(value => !value)}
+        onUndo={() => travel()}
+        canRedo={canRedo}
+        onRedo={() => travel(true)}
+        navigator={document.widgets.length ? <WidgetNavigator widgets={document.widgets} runtime={canvasRuntime}
+          selected={group.selection} locate={group.locate} /> : null}
+        onCompact={() => group.layout(document.widgets.filter(w => !w.parentId).map(w => w.id), "compact")}
         onSave={() => void save()}
         onDelete={() => void deleteDocument(document.id)}
         onImport={importJson}
@@ -469,10 +514,18 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
       />
       <FilterRail
         document={document}
-        preview={preview}
+        preview={preview || Boolean(expanded)}
         values={filterValues}
         drill={drill}
-        refreshing={Object.values(canvasRuntime).some((item) => item.loading)}
+        runtime={canvasRuntime}
+        onRetry={retry}
+        onReset={() => {
+          setDrillPaths({}); setComponentFilterValues({}); setDrill(undefined);
+          setFilterValues(Object.fromEntries(document.filters.map(f => [f.id, f.defaultValue ?? ""])));
+        }}
+        canReset={Boolean(drill || Object.values(drillPaths).some(p => p.length) ||
+          Object.values(componentFilterValues).some(v => v.start || v.end || Object.values(v.selections).some(list => list.length)) ||
+          document.filters.some(f => (filterValues[f.id] ?? f.defaultValue ?? "") !== (f.defaultValue ?? "")))}
         onScope={(start, end) => updateDocument((current) => ({ ...current, metricScope: { ...(current.metricScope ?? defaultMetricScope()), start, end } }))}
         onClearScope={() => updateDocument((current) => ({ ...current, metricScope: undefined }))}
         onAddFilter={(filter) => { updateDocument((current) => ({ ...current, filters: [...current.filters, filter] })); setFilterValues((v) => ({ ...v, [filter.id]: "" })); }}
@@ -483,28 +536,31 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
         }}
         onValue={(id, value) => setFilterValues((current) => ({ ...current, [id]: value }))}
         onClearDrill={() => setDrill(undefined)}
-        onRefresh={() => { clearQueryCache(); setRuntimeRevision((v) => v + 1); }}
+        onRefresh={refreshDashboard}
       />
       <div className="st-body">
-        {!preview && fieldsOpen && (
+        <Reveal direction="left" className="st-field-rail" open={!preview && fieldsOpen}>
           <FieldPanel widget={selectedWidget} datasetId={lastDatasetId()} onDataset={setBrowseDatasetId}
             onChange={updateWidget} onCollapse={() => setFieldsOpen(false)} />
-        )}
-        <main className="dash-canvas-shell st-canvas"
-          onDragOver={(event) => { if (!preview && event.dataTransfer.types.includes("application/x-sonde-field")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
-          onDrop={(event) => { if (!preview) dropField(event); }}>
+        </Reveal>
+        <main className="dash-canvas-shell st-canvas" ref={canvasRef}
+          onPointerDown={event => {
+            if (!preview && !expanded && event.target === event.currentTarget && event.button === 0) group.setIds([]);
+          }}
+          onDragOver={(event) => { if (!preview && !expanded && event.dataTransfer.types.includes("application/x-sonde-field")) { event.preventDefault(); event.dataTransfer.dropEffect = "copy"; } }}
+          onDrop={(event) => { if (!preview && !expanded) dropField(event); }}>
           {document.aiProvenance && <AiProvenanceBanner provenance={document.aiProvenance}
             onOptimize={!preview && !document.widgets.some((w) => w.type === "container" || w.parentId) ? () => {
               updateDocument((current) => refineAnalysisDashboard(current, centralMetrics));
               useApp.getState().showToast({ kind: "success", text: "版式已优化，可撤销。保存后保留这些修改。" });
             } : undefined} />}
-          {!preview && document.widgets.length === 0 && (
-            <div className="st-canvas-hint">
-              <b>添加第一个组件</b>
-              <span>{fieldsOpen ? "拖动字段到画布即可生成图表" : "点击顶部「添加组件」，或展开「字段」拖到画布"}</span>
-            </div>
-          )}
-          <DashboardCanvas
+          {!preview && !document.widgets.length ? (
+            <DashboardStart datasets={globalDatasets} activeId={lastDatasetId()} onDataset={setBrowseDatasetId}
+              onAdd={addWidget} onImport={importJson} onCreate={widgets => {
+                updateDocument(current => ({ ...current, widgets }));
+                if (!widgets[0]?.datasetId) group.locate(widgets[0].id);
+              }} />
+          ) : <DashboardCanvas key={document.id} staticRender
             widgetReasons={document.aiProvenance?.widgetReasons}
             widgets={document.widgets}
             datasets={runtimeDocument?.datasets ?? []}
@@ -513,11 +569,14 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
             scope={document.metricScope ?? defaultMetricScope()}
             componentFilterValues={componentFilterValues}
             onComponentFiltersChange={(widgetId: string, value: ComponentFilterValue) => setComponentFilterValues((current) => ({ ...current, [widgetId]: value }))}
-            selectedId={selectedWidgetId}
+            expanded={expanded}
+            onExpand={expand}
+            selection={group.selection}
+            retry={retry}
             preview={preview}
-            onSelect={(id) => setSelectedWidgetId(id || undefined)}
-            onChange={(widget) => updateWidget(widget, false)}
-            onInteractionStart={rememberCurrent}
+            onSelect={group.select}
+            onLayout={group.layout}
+            onSelection={group.setIds}
             onTableChange={updateTable}
             onDelete={deleteWidget}
             onDuplicate={duplicateWidget}
@@ -527,10 +586,21 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
             drillPaths={drillPaths}
             onDrillDown={drillDown}
             onDrillTo={drillTo}
-          />
+          />}
         </main>
-        {!preview && <Inspector widget={selectedWidget} onDataset={setBrowseDatasetId} scope={document.metricScope ?? defaultMetricScope()} onChange={updateWidget}
-          onDelete={(id) => { deleteWidget(id); setSelectedWidgetId(undefined); }} />}
+        <Reveal direction="right" className="st-inspector-rail" open={!preview && inspector.open} keepMounted={!preview}>
+          <aside className="st-inspector" aria-label="组件属性">
+            {group.cards.length > 1 ? (
+              <GroupInspector cards={group.cards}
+                onSelect={group.setIds} onLayout={op => group.layout(group.selection, op)}
+                onDuplicate={group.duplicate} onDelete={() => group.remove()} onVisible={group.visibility} />
+            ) : (
+              <Inspector widget={selectedWidget} onDataset={setBrowseDatasetId}
+                scope={document.metricScope ?? defaultMetricScope()} onChange={updateWidget}
+                onDelete={(id) => { deleteWidget(id); setSelectedWidgetId(undefined); }} />
+            )}
+          </aside>
+        </Reveal>
       </div>
       {confirmDialog}
     </div>

@@ -1,5 +1,6 @@
 import { Boxes, CircleCheck, CircleX, Database, Info, LayoutDashboard, LineChart, Plus, Sparkles, TriangleAlert } from "lucide-react";
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { useRetainedContent } from "./hooks/useRetainedContent";
 import ConnectionDialog from "./components/ConnectionDialog";
 import PanelErrorBoundary from "./components/PanelErrorBoundary";
 import PasswordDialog from "./components/PasswordDialog";
@@ -100,11 +101,13 @@ function StatusBar() {
 }
 
 function Toast() {
-  const toast = useApp((s) => s.toast);
+  const current = useApp((s) => s.toast);
+  const ref = useRef<HTMLDivElement>(null);
+  const toast = useRetainedContent(current ?? null, ref);
   if (!toast) return null;
   const Icon = toast.kind === "error" ? CircleX : toast.kind === "success" ? CircleCheck : toast.kind === "warn" ? TriangleAlert : Info;
   return (
-    <div className={`toast ${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
+    <div ref={ref} inert={!current} className={`toast ${toast.kind}`} role={toast.kind === "error" ? "alert" : "status"}>
       <Icon size={15} />
       <span>{toast.text}</span>
     </div>

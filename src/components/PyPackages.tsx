@@ -1,3 +1,4 @@
+import { useDismissTransition } from "../hooks/useDismissTransition";
 import { useEffect, useRef, useState } from "react";
 import { X, Loader2, Download, Globe, Package } from "lucide-react";
 import { api } from "../lib/api";
@@ -23,6 +24,7 @@ const CURATED: { pkg: string; label: string; note: string }[] = [
 type Line = { kind: "out" | "err" | "exit" | "sys"; text: string };
 
 export default function PyPackages({ onClose, initial }: { onClose: () => void; initial?: string }) {
+  const { ref, closing, dismiss } = useDismissTransition(onClose);
   // 从「缺包」那里点进来时,直接勾上 / 填好缺的那个
   const [picked, setPicked] = useState<Set<string>>(() => new Set(initial && CURATED.some((c) => c.pkg === initial) ? [initial] : []));
   const [custom, setCustom] = useState(() => (initial && !CURATED.some((c) => c.pkg === initial) ? initial : ""));
@@ -106,14 +108,14 @@ export default function PyPackages({ onClose, initial }: { onClose: () => void; 
   };
 
   return (
-    <div className="pkg-overlay" onMouseDown={onClose}>
+    <div ref={ref} inert={closing} className="pkg-overlay" onMouseDown={dismiss}>
       <div className="pkg-panel" onMouseDown={(e) => e.stopPropagation()}>
         <header className="pkg-head">
           <Package size={16} />
           <span>安装第三方包</span>
           <span className="pkg-sub">清华镜像 · 装进内置 Python</span>
           <div className="toolbar-spacer" />
-          <button className="ai-icon" onClick={onClose} title="关闭">
+          <button className="ai-icon" onClick={dismiss} title="关闭">
             <X size={16} />
           </button>
         </header>

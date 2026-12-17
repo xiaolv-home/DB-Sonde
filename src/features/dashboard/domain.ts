@@ -516,24 +516,20 @@ export function createWidget(type: DashboardWidgetType, datasetId = "", title?: 
   };
 }
 
-function overlaps(a: DashboardWidget, b: DashboardWidget) {
+export function overlaps(a: DashboardWidget, b: DashboardWidget) {
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-function sameLayoutScope(a: DashboardWidget, b: DashboardWidget) {
+export function sameLayoutScope(a: DashboardWidget, b: DashboardWidget) {
   return (a.parentId ?? "") === (b.parentId ?? "") && (a.tabId ?? "") === (b.tabId ?? "");
 }
 
 function constrainWidget(widget: DashboardWidget): DashboardWidget {
   const w = Math.max(2, Math.min(12, Math.round(widget.w)));
   const h = Math.max(2, Math.min(10, Math.round(widget.h)));
-  return {
-    ...widget,
-    x: Math.max(0, Math.min(12 - w, Math.round(widget.x))),
-    y: Math.max(0, Math.round(widget.y)),
-    w,
-    h,
-  };
+  const x = Math.max(0, Math.min(12 - w, Math.round(widget.x)));
+  const y = Math.max(0, Math.round(widget.y));
+  return widget.x === x && widget.y === y && widget.w === w && widget.h === h ? widget : { ...widget, x, y, w, h };
 }
 
 /** Find the first valid 12-column slot without relying on a UI grid library. */
@@ -593,10 +589,16 @@ export function placeWidgetNear(widget: DashboardWidget, existing: DashboardWidg
 
 /** Keep the edited widget in place and push any collided widgets downward. */
 export function resolveWidgetLayout(edited: DashboardWidget, widgets: DashboardWidget[]): DashboardWidget[] {
-  const result: DashboardWidget[] = [constrainWidget(edited)];
+  return resolveGroupLayout([edited], widgets);
+}
+
+/** Edited cards keep their positions. Resolve collisions only in this grid. */
+export function resolveGroupLayout(edits: DashboardWidget[], widgets: DashboardWidget[]): DashboardWidget[] {
+  if (!edits.length) return widgets;
+  const result = edits.map(constrainWidget);
+  const changed = new Set(edits.map(w => w.id));
   for (const widget of widgets) {
-    if (widget.id === edited.id) continue;
-    if (!sameLayoutScope(widget, edited)) continue;
+    if (changed.has(widget.id) || !sameLayoutScope(widget, edits[0])) continue;
     let candidate = constrainWidget(widget);
     while (true) {
       const collisions = result.filter((item) => overlaps(candidate, item));

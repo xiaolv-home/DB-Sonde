@@ -108,13 +108,24 @@ export function resolveWidgetDatasets(
   /** 看板文档自带的数据集(导入的 HTML、AI 生成的指标看板)。编译不出来的组件靠它取数,
    *  所以不能直接丢掉 —— 丢了导进来的看板就是一片空白。 */
   existing: DashboardDataset[] = [],
+  previous: DashboardDataset[] = [],
 ): DashboardDataset[] {
   const resolved: DashboardDataset[] = [];
+  const sources = new Map(datasets.map(item => [item.id, item]));
+  const byId = new Map(previous.map(item => [item.id, item]));
   for (const widget of widgets) {
-    const dataset = datasets.find((item) => item.id === widget.datasetId);
+    const dataset = sources.get(widget.datasetId);
     if (!dataset) continue;
     const kind = kindOf(dataset.connectionId);
     const query = widgetQueryOf(widget, dataset, scope);
+    const prior = byId.get(widget.id);
+    // Source objects are immutable. Reuse the compilation and column labels
+    // when only the layout or visual presentation changed.
+    if (prior?.compiledFrom?.dataset === dataset && prior.compiledFrom.kind === kind
+        && JSON.stringify(prior.compiledFrom.query) === JSON.stringify(query)) {
+      resolved.push(prior);
+      continue;
+    }
     let sql = "";
     try {
       sql = buildWidgetSql(dataset, query, kind);
@@ -175,14 +186,20 @@ export function datasetOf<T extends { id: string }>(
  * 判断只看真正决定这份数据的东西:查哪个连接、哪句 SQL、数据集改没改过。
  */
 function signatureOf(item: DashboardDataset): string {
-  return [item.id, item.connectionId, item.database ?? "", item.sql, item.compiledFrom?.dataset.updatedAt ?? ""].join("\u0001");
+  if (!item.compiledFrom) return JSON.stringify([item.id, item.connectionId, item.database, item.sql,
+    item.metricIds, item.metricScope, item.groupBy, item.dimensionLabels, item.fields, item.name]);
+  return [item.id, item.connectionId, item.database ?? "", item.sql, item.compiledFrom.dataset.id,
+    item.compiledFrom.dataset.updatedAt ?? ""].join("\u0001");
 }
 
 export function reuseUnchanged(previous: DashboardDataset[], next: DashboardDataset[]): DashboardDataset[] {
   if (!previous.length) return next;
+  if (previous.length === next.length && next.every((item, i) => item === previous[i])) return previous;
   const before = new Map(previous.map((item) => [signatureOf(item), item]));
   let same = previous.length === next.length;
   const out = next.map((item, index) => {
+    // Embedded/semantic datasets may have the same SQL (even empty SQL)
+    // but a different metric scope, column set or label map.
     const hit = before.get(signatureOf(item));
     if (!hit) { same = false; return item; }
     if (previous[index] !== hit) same = false;

@@ -1,3 +1,4 @@
+import { usePanelSwitch } from "../hooks/usePanelSwitch";
 import DataPanel from "./TableDataPanel";
 import { useWorkspaceReady } from "./WorkspaceOpening";
 import { useTableMetadata, type TableSection as Section } from "./useTableMetadata";
@@ -15,6 +16,7 @@ export default function TableInspector({ tab }: { tab: TableTab }) {
   const { t } = useI18n();
   const kind = useApp((state) => state.meta[tab.connId]?.kind);
   const [section, setSection] = useState<Section>("data");
+  const metadataRef = usePanelSwitch(section);
   const [reloadKey, setReloadKey] = useState(0);
   const lastRevision = useRef(tab.dataRevision);
   const [metadataReloadKey, setMetadataReloadKey] = useState(0);
@@ -133,7 +135,7 @@ export default function TableInspector({ tab }: { tab: TableTab }) {
 
       <section className="object-content">
         <div className="inspector-body" style={{ display: "flex", flexDirection: "column" }}>
-          <div style={{ display: section === "data" ? "none" : undefined }}>
+          <div ref={metadataRef} style={{ display: section === "data" ? "none" : undefined }}>
             {loading ? (
               <div className="object-state"><Loader2 size={18} className="spin" /> {t("inspector.loadingMetadata")}</div>
             ) : error ? (

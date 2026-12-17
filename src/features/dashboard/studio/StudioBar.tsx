@@ -1,3 +1,4 @@
+import type { DashboardRuntimeData } from "../domain";
 /**
  * 看板工作台的两条横栏。
  *
@@ -6,10 +7,10 @@
  *
  * 原来是两排挤满按钮的工具条,一半时间用不上的(导入导出、自动刷新)收进「更多」。
  */
-import { useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   CalendarRange, Check, ChevronDown, Copy, Download, Eye, FileDown, FileUp, Filter, Globe, LayoutDashboard, Link2,
-  Loader2, MoreHorizontal, PanelLeft, Pencil, Plus, RefreshCw, RotateCcw, Save, Timer, Trash2, Undo2, X,
+  Loader2, MoreHorizontal, PanelLeft, PanelRight, Pencil, Plus, RefreshCw, RotateCcw, Save, Timer, Trash2, Undo2, Redo2, FoldVertical, X,
 } from "lucide-react";
 import { useI18n } from "../../../hooks/useI18n";
 import { useDatasets } from "../../datasets/datasetsStore";
@@ -64,12 +65,18 @@ export function TopBar(p: {
   saving: boolean;
   preview: boolean;
   canUndo: boolean;
+  canRedo: boolean;
+  onRedo: () => void;
+  onCompact: () => void;
+  navigator: ReactNode;
   exportingHtml: boolean;
   storagePath?: string;
   onTitle: (title: string) => void;
   onSelectDocument: (id: string) => void;
   onNewDocument: () => void;
   onDuplicateDocument: () => void;
+  inspectorOpen: boolean;
+  onToggleInspector: () => void;
   fieldsOpen: boolean;
   onToggleFields: () => void;
   onAddWidget: (type: DashboardWidgetType) => void;
@@ -97,18 +104,26 @@ export function TopBar(p: {
       <CommitInput className="st-doc-title" value={doc.title} ariaLabel={t("dashboard.name")} onCommit={(v) => p.onTitle(v.trim() || doc.title)} />
       <span className={`st-save-state ${p.dirty ? "dirty" : ""}`}>{p.dirty ? "未保存" : "已保存"}</span>
       {!p.preview && <button type="button" className="icon-btn" disabled={!p.canUndo} title="撤销 (⌘Z)" onClick={p.onUndo}><Undo2 size={15} /></button>}
+      {!p.preview && <button type="button" className="icon-btn" disabled={!p.canRedo} title="重做 (⌘⇧Z)" onClick={p.onRedo}><Redo2 size={15} /></button>}
       {!p.preview && (
         <button type="button" className={`btn sm st-add ${add ? "on" : ""}`} onClick={(e) => setAdd(add ? null : e.currentTarget)}>
           <Plus size={14} />添加组件
         </button>
       )}
       {!p.preview && (
-        <button type="button" className="btn sm st-show-fields" aria-pressed={p.fieldsOpen}
+        <button type="button" className="btn sm st-panel-toggle st-show-fields" aria-pressed={p.fieldsOpen}
           title="浏览数据集，拖动字段到画布或组件" onClick={p.onToggleFields}>
           <PanelLeft size={14} />字段
         </button>
       )}
+      {!p.preview && p.navigator}
       <span className="toolbar-spacer" />
+      {!p.preview && (
+        <button type="button" className="btn sm st-panel-toggle st-show-inspector" aria-pressed={p.inspectorOpen}
+          title={p.inspectorOpen ? "隐藏右侧属性栏" : "显示右侧属性栏"} onClick={p.onToggleInspector}>
+          <PanelRight size={14} />属性
+        </button>
+      )}
       <button type="button" className={`btn sm ${p.preview ? "primary" : ""}`} onClick={p.onPreview} title="⌘E 切换">
         {p.preview ? <><Pencil size={13} />回到编辑</> : <><Eye size={13} />查看效果</>}
       </button>
@@ -138,6 +153,8 @@ export function TopBar(p: {
       {add && <AddMenu anchor={add} onClose={() => setAdd(null)} onPick={(kind) => { setAdd(null); p.onAddWidget(kind.type); }} />}
       {more && (
         <Pop anchor={more} width={240} onClose={() => setMore(null)}>
+          {!p.preview && doc.widgets.length > 0 && <MenuItem icon={<FoldVertical size={14} />} hint="保留列位置"
+            onClick={() => { setMore(null); p.onCompact(); }}>收紧空行</MenuItem>}
           <div className="st-menu-group">自动刷新</div>
           <div className="st-pop-pad">
             <Seg size="sm" value={doc.refreshInterval ?? 0} onChange={(v) => p.onRefreshInterval(v || undefined)}
@@ -181,7 +198,10 @@ export function FilterRail(p: {
   preview: boolean;
   values: DashboardFilterValues;
   drill?: DashboardDrillFilter;
-  refreshing: boolean;
+  runtime: Record<string, DashboardRuntimeData>;
+  onRetry: (id: string) => void;
+  onReset: () => void;
+  canReset: boolean;
   onScope: (start: string, end: string) => void;
   onClearScope: () => void;
   onAddFilter: (filter: DashboardFilter) => void;
@@ -193,7 +213,10 @@ export function FilterRail(p: {
 }) {
   const datasets = useDatasets((s) => s.datasets);
   const scope = p.document.metricScope ?? defaultMetricScope();
-  const pool = dimensionPool(p.document, datasets);
+  const pool = useMemo(() => dimensionPool(p.document, datasets), [p.document, datasets]);
+  const cards = Object.entries(p.runtime);
+  const pending = cards.filter(([, data]) => data.loading).length;
+  const errors = cards.filter(([, data]) => data.error);
   const [adding, setAdding] = useState<HTMLElement | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [q, setQ] = useState("");
@@ -248,8 +271,11 @@ export function FilterRail(p: {
         </Pop>
       )}
       <span className="toolbar-spacer" />
+      {p.canReset && <button className="btn sm" title="还原默认筛选和下钻层级" onClick={p.onReset}><RotateCcw size={13} />重置筛选</button>}
+      {!!pending && <span className="st-load-progress" role="status">已加载 {cards.length - pending - errors.length}/{cards.length}</span>}
+      {!!errors.length && <button className="st-retry" onClick={() => errors.forEach(([id]) => p.onRetry(id))}>重试 {errors.length} 项</button>}
       {p.document.refreshInterval ? <span className="st-auto" title="自动刷新"><Timer size={12} />{p.document.refreshInterval >= 60 ? `${p.document.refreshInterval / 60} 分` : `${p.document.refreshInterval} 秒`}</span> : null}
-      <button type="button" className="icon-btn" title="重新取数" onClick={p.onRefresh}><RefreshCw size={14} className={p.refreshing ? "spin" : ""} /></button>
+      <button type="button" className="icon-btn" title="重新取数" disabled={pending > 0} onClick={p.onRefresh}><RefreshCw size={14} className={pending ? "spin" : ""} /></button>
     </div>
   );
 }

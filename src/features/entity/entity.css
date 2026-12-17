@@ -14,13 +14,6 @@
   background: var(--surface);
   border-left: 1px solid var(--border-2);
   box-shadow: var(--shadow);
-  animation: e360-in 0.16s ease;
-}
-@keyframes e360-in {
-  from {
-    transform: translateX(20px);
-    opacity: 0.4;
-  }
 }
 .e360-head {
   flex: 0 0 auto;

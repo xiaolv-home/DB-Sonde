@@ -1,3 +1,4 @@
+import Reveal from "../../components/Reveal";
 import { useSubmitOnEnter } from "../../hooks/useSubmitOnEnter";
 import { useMemo, useRef, useState, useEffect } from "react";
 import { Sparkles, Settings, X, Square, CornerDownLeft, FileInput, Eraser, Radar, BrainCircuit } from "lucide-react";
@@ -90,8 +91,6 @@ export default function AiPanel() {
 
   const submitKeys = useSubmitOnEnter(() => send());
 
-  if (!panelOpen) return null;
-
   const send = (q?: string) => {
     const question = (q ?? input).trim();
     if (!question || streaming) return;
@@ -152,7 +151,7 @@ export default function AiPanel() {
     useApp.getState().openQueryTab({ connId, database, sql });
   };
 
-  return (
+  const renderPanel = () => (
     <div className="ai-panel">
       <div className="ai-head">
         <span className="ai-title">
@@ -273,7 +272,8 @@ export default function AiPanel() {
         </>
       )}
 
-      {settingsOpen && <AiSettings />}
+      {panelOpen && settingsOpen && <AiSettings />}
     </div>
   );
+  return <Reveal direction="right" className="ai-rail" open={panelOpen}>{renderPanel}</Reveal>;
 }

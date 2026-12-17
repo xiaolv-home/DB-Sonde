@@ -20,6 +20,7 @@ export interface WidgetKind {
   /** 菜单上的一句话:什么时候用它。 */
   hint: string;
   /** 右侧切换条一格只有三十来像素宽,名字长的给个短的。 */
+  quick?: boolean;
   short?: string;
 }
 
@@ -27,15 +28,15 @@ const GROUPS: { title: string; kinds: Omit<WidgetKind, "label">[] }[] = [
   {
     title: "数字",
     kinds: [
-      { type: "kpi", icon: Hash, hint: "一个或几个大数字,可带同环比" },
+      { type: "kpi", quick: true, icon: Hash, hint: "一个或几个大数字,可带同环比" },
       { type: "gauge", icon: Gauge, hint: "一个数值对着目标看完成度(半圆或圆环)" },
     ],
   },
   {
     title: "趋势与比较",
     kinds: [
-      { type: "line", icon: LineChart, hint: "按时间看走势,样式里可开面积、堆叠" },
-      { type: "bar", icon: BarChart3, hint: "按分类比大小,样式里可横放、堆叠" },
+      { type: "line", quick: true, icon: LineChart, hint: "按时间看走势,样式里可开面积、堆叠" },
+      { type: "bar", quick: true, icon: BarChart3, hint: "按分类比大小,样式里可横放、堆叠" },
       { type: "ranking", icon: ListOrdered, hint: "名次 + 进度条,门店 / 商品排名" },
       { type: "waterfall", icon: ChartColumnDecreasing, hint: "一步步加减到结果:收入 → 成本 → 利润" },
     ],
@@ -59,8 +60,8 @@ const GROUPS: { title: string; kinds: Omit<WidgetKind, "label">[] }[] = [
   {
     title: "明细与版面",
     kinds: [
-      { type: "table", icon: Table2, hint: "明细、透视、合计都在这里" },
-      { type: "text", icon: Type, hint: "标题、口径说明、结论,样式里一键切标题" },
+      { type: "table", quick: true, icon: Table2, hint: "明细、透视、合计都在这里" },
+      { type: "text", quick: true, icon: Type, hint: "标题、口径说明、结论,样式里一键切标题" },
       { type: "image", icon: Image, hint: "Logo、示意图、截图" },
       { type: "container", icon: PanelTop, hint: "几页内容叠在一格,点页签切换" },
     ],

@@ -6,7 +6,7 @@
 .st-studio .dash-canvas-empty { display: none; }
 .st-body { flex: 1; min-height: 0; display: flex; }
 .st-canvas { flex: 1; position: relative; }
-.st-show-fields[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
+.st-panel-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); }
 
 
 /* ── 顶栏 ──────────────────────────────────────────────────────────── */
@@ -44,7 +44,8 @@
 .st-filter-edit { display: grid; gap: 7px; padding: 8px 8px 6px; border-bottom: 1px solid var(--border); }
 
 /* ── 字段面板 ──────────────────────────────────────────────────────── */
-.st-fields { width: 236px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--divider); background: var(--surface); }
+.st-field-rail { --rail-width: 236px; }
+.st-fields { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--divider); background: var(--surface); }
 .st-fields-head { height: 40px; flex: none; display: flex; align-items: center; gap: 4px; padding: 0 6px 0 8px; border-bottom: 1px solid var(--border); }
 .st-ds-pick { min-width: 0; flex: 1; height: 30px; display: flex; align-items: center; gap: 7px; padding: 0 8px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; font-size: 13.5px; font-weight: 600; }
 .st-ds-pick span { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
@@ -69,11 +70,10 @@ body.st-field-dragging .st-shelf { border-style: dashed; border-color: var(--bor
 body.st-field-dragging .dash-widget { outline: 1px dashed color-mix(in srgb, var(--accent) 40%, transparent); outline-offset: -1px; }
 
 /* ── 画布 ─────────────────────────────────────────────────────────── */
-.st-canvas-hint { position: absolute; z-index: 1; top: 120px; left: 50%; transform: translateX(-50%); width: min(440px, 80%); display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 24px; border: 1px dashed var(--border-2); border-radius: var(--radius); background: var(--surface); color: var(--text-3); font-size: 12.5px; line-height: 1.55; text-align: center; pointer-events: none; }
-.st-canvas-hint b { color: var(--text); font-size: 14px; font-weight: 600; }
 
 /* ── 检查器 ────────────────────────────────────────────────────────── */
-.st-inspector { flex: 0 0 304px; min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--divider); background: var(--surface); }
+.st-inspector-rail { --rail-width: 304px; }
+.st-inspector { min-width: 0; min-height: 0; display: flex; flex-direction: column; border-left: 1px solid var(--divider); background: var(--surface); }
 .st-insp-head { height: 40px; flex: none; display: flex; align-items: center; gap: 6px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--border); }
 .st-insp-icon { flex: none; color: var(--accent); }
 .st-insp-title { min-width: 0; flex: 1; height: 28px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--text); font: inherit; font-size: 14px; font-weight: 600; outline: none; user-select: text; }
@@ -92,7 +92,6 @@ body.st-field-dragging .dash-widget { outline: 1px dashed color-mix(in srgb, var
 .st-tabs button { position: relative; height: 32px; padding: 0 12px; border: 0; background: transparent; color: var(--text-3); font: inherit; font-size: 13px; }
 .st-tabs button:hover { color: var(--text); }
 .st-tabs button.on { color: var(--text); font-weight: 600; }
-.st-tabs button.on::after { content: ""; position: absolute; left: 10px; right: 10px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
 .st-insp-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 10px 24px; }
 .st-type-picker, .st-source { display: flex; align-items: center; gap: 5px; }
 .st-type-picker {

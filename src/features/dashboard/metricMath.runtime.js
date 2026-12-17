@@ -12,11 +12,18 @@
     return isFinite(n) ? n : 0;
   }
 
+  // Reuse the same formatter across cells, axis ticks and pointer movement.
+  var formatters = new Map();
   function formatNumber(v, decimals, grouping) {
-    return new Intl.NumberFormat(undefined, {
-      maximumFractionDigits: decimals == null ? 2 : decimals,
-      useGrouping: !!grouping,
-    }).format(v);
+    var digits = decimals == null ? 2 : decimals;
+    var key = digits + (grouping ? "-grouped" : "-plain");
+    var fmt = formatters.get(key);
+    if (!fmt) {
+      fmt = new Intl.NumberFormat(undefined, { maximumFractionDigits: digits, useGrouping: !!grouping });
+      if (formatters.size >= 32) formatters.clear();
+      formatters.set(key, fmt);
+    }
+    return fmt.format(v);
   }
 
   function scaleFor(v, scale) {

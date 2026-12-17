@@ -1,5 +1,6 @@
 import { reconcileTableTabs } from "./tableMetadata";
 import { api } from "../lib/api";
+import { translate } from "../i18n";
 import type { AppSlice, AppState, TreeNode } from "./appTypes";
 import { connKey, dbKey, schemaKey } from "./stateKeys";
 import { buildNamespaceChildren, columnNodes, folderLabel } from "./treeModel";
@@ -22,10 +23,36 @@ type TreeSlice = AppSlice<
   | "refreshNode"
 >;
 
-async function fetchNodeChildren(node: TreeNode, getState: () => AppState): Promise<{
+interface Children {
     nodes: Record<string, TreeNode>;
     childKeys: string[];
-}> {
+    warning?: string;
+}
+
+// Tables/views and procedures/functions can have different access rights.
+// An unavailable group has no count. An empty successful group has a count of zero.
+async function fetchNamespace(node: TreeNode, schema: string, getState: () => AppState): Promise<Children> {
+    const { key, connId } = node;
+    const db = node.database!;
+    const [tables, routines] = await Promise.allSettled([
+        api.listTables(connId, db, schema),
+        api.listRoutines(connId, db, schema),
+    ]);
+    const { language, nodeOrder } = getState();
+    const warnings: string[] = [];
+    if (tables.status === "rejected")
+        warnings.push([translate(language, "folder.tables"), translate(language, "folder.views"), String(tables.reason)].join(" · "));
+    if (routines.status === "rejected")
+        warnings.push([translate(language, "folder.procedures"), translate(language, "folder.functions"), String(routines.reason)].join(" · "));
+    if (warnings.length === 2) throw new Error(warnings.join("\n"));
+    const built = buildNamespaceChildren(key, connId, db, schema,
+        tables.status === "fulfilled" ? tables.value : undefined,
+        routines.status === "fulfilled" ? routines.value : undefined,
+        language, nodeOrder);
+    return { ...built, warning: warnings[0] };
+}
+
+async function fetchNodeChildren(node: TreeNode, getState: () => AppState): Promise<Children> {
     const { key, connId } = node;
     const state = getState();
     const meta = state.meta[connId];
@@ -110,26 +137,11 @@ async function fetchNodeChildren(node: TreeNode, getState: () => AppState): Prom
             }
         }
         else {
-            const namespaceSchema = meta?.kind === "sqlite" ? "main" : "";
-            const [tables, routines] = await Promise.all([
-                api.listTables(connId, db, namespaceSchema),
-                api.listRoutines(connId, db, namespaceSchema),
-            ]);
-            const latest = getState();
-            const built = buildNamespaceChildren(key, connId, db, namespaceSchema, tables, routines, latest.language, latest.nodeOrder);
-            newNodes = built.nodes;
-            childKeys = built.childKeys;
+            return fetchNamespace(node, meta?.kind === "sqlite" ? "main" : "", getState);
         }
     }
     else if (node.kind === "schema") {
-        const [tables, routines] = await Promise.all([
-            api.listTables(connId, node.database!, node.schema!),
-            api.listRoutines(connId, node.database!, node.schema!),
-        ]);
-        const latest = getState();
-        const built = buildNamespaceChildren(key, connId, node.database!, node.schema!, tables, routines, latest.language, latest.nodeOrder);
-        newNodes = built.nodes;
-        childKeys = built.childKeys;
+        return fetchNamespace(node, node.schema!, getState);
     }
     else if (node.kind === "table" || node.kind === "view") {
         const cols = await api.listColumns(connId, node.database ?? "", node.schema ?? "", node.table!);
@@ -245,8 +257,9 @@ export const createTreeSlice: TreeSlice = (set, get) => {
         const isCurrent = () => requests.get(key) === owner && get().meta[node.connId] === meta;
         set((s) => ({ nodes: { ...s.nodes, [key]: { ...node, loading: true } } }));
         try {
-            const { nodes: newNodes, childKeys } = await fetchNodeChildren(node, get);
+            const { nodes: newNodes, childKeys, warning } = await fetchNodeChildren(node, get);
             if (!isCurrent()) return;
+            if (warning) get().showToast({ kind: "error", text: warning });
             set((s) => {
                 if (!s.nodes[key])
                     return {};
@@ -356,8 +369,9 @@ export const createTreeSlice: TreeSlice = (set, get) => {
         }
         try {
             const currentTarget = get().nodes[key] ?? node;
-            const { nodes: fetchedNodes, childKeys } = await fetchNodeChildren(currentTarget, get);
+            const { nodes: fetchedNodes, childKeys, warning } = await fetchNodeChildren(currentTarget, get);
             if (!isCurrent()) return;
+            if (warning && !silent) get().showToast({ kind: "error", text: warning });
             const freshAutoLoadKeys: string[] = [];
             const expandedReloadKeys: string[] = [];
             set((s) => {
@@ -369,6 +383,11 @@ export const createTreeSlice: TreeSlice = (set, get) => {
                 for (const [k, fresh] of Object.entries(fetchedNodes)) {
                     const prev = s.nodes[k];
                     if (prev) {
+                        // A failed group must not clear the folder, selection or expanded columns.
+                        if (fresh.kind === "folder" && !fresh.loaded && prev.loaded) {
+                            retainSubtreeKeys(k, s.nodes, keepKeys);
+                            continue;
+                        }
                         const expanded = fresh.hasChildren ? prev.expanded : false;
                         if (!fresh.loaded && prev.loaded) {
                             reconciled[k] = {

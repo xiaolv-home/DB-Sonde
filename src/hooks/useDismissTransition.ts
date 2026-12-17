@@ -2,8 +2,8 @@ import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /** Keep the current surface intact for its short exit. No delayed mounting,
  * layout animation, or timers that can dismiss a newly opened surface. */
-export function useDismissTransition(onDismiss: () => void) {
-  const ref = useRef<HTMLDivElement>(null);
+export function useDismissTransition<T extends HTMLElement = HTMLDivElement>(onDismiss: () => void) {
+  const ref = useRef<T>(null);
   const latest = useRef(onDismiss);
   const animation = useRef<Animation | null>(null);
   const pending = useRef(false);

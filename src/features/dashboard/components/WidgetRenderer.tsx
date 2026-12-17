@@ -1,6 +1,6 @@
 import type { TableLayoutChange } from "../tableLayout";
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertTriangle, Loader2 } from "lucide-react";
+import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import { useI18n } from "../../../hooks/useI18n";
 import type { DashboardDrillFilter, DashboardMetricDefinition, DashboardRuntimeData, DashboardWidget } from "../domain";
 import { resolveMetricIds, resolveWidgetMetrics } from "../metrics";
@@ -24,15 +24,16 @@ interface Props {
   dimensionLabels?: Record<string, string>;
   onDrill?: (filter: DashboardDrillFilter) => void;
   drillPath?: { dimension: string; value: string }[];
-  onDrillDown?: (value: string) => void;
-  onDrillTo?: (level: number) => void;
+  retry?: (id: string) => void;
+  onDrillDown?: (id: string, value: string) => void;
+  onDrillTo?: (id: string, level: number) => void;
 }
 
 /**
  * 组件渲染分发器:只负责运行时状态(加载/报错/空)与指标解析,
  * 再按 widget.type 交给对应的 widget 组件渲染。具体渲染逻辑见 ../widgets/*。
  */
-export default function WidgetRenderer({ onTableChange, staticRender, widget, runtime, metrics, dimensionLabels, onDrill, drillPath, onDrillDown, onDrillTo }: Props) {
+function WidgetRenderer({ retry, onTableChange, staticRender, widget, runtime, metrics, dimensionLabels, onDrill, drillPath, onDrillDown, onDrillTo }: Props) {
   const { t } = useI18n();
   const metricKeys = widget.bindings.metricIds.length ? widget.bindings.metricIds : widget.bindings.measures.map((name) => `field:${name}`);
   // 分组切换时,切换器的可选 id 是"组 id"而非指标 id —— 校验集合要用组 id(KPI 与图表通用),
@@ -74,14 +75,26 @@ export default function WidgetRenderer({ onTableChange, staticRender, widget, ru
   if (widget.type === "text") return <TextWidget widget={widget} />;
   if (widget.type === "image") return <ImageWidget widget={widget} />;
 
-  const loadingLayer = <div className="dash-widget-loading" role="status" aria-live="polite"><Loader2 size={19} className="spin" /><span>{t("dashboard.loadingData")}</span><i /><i /><i /></div>;
-  const withLoading = (content: ReactNode) => <div className="dash-widget-runtime">{content}{runtime?.loading ? loadingLayer : null}</div>;
-  if (runtime?.loading && !runtime.result) return loadingLayer;
-  if (runtime?.error) {
+  const retryButton = retry && <button type="button" className="btn sm" onClick={() => retry(widget.id)}>
+    <RefreshCw size={12} />重试
+  </button>;
+  const withLoading = (content: ReactNode) => (
+    <div className="dash-widget-runtime" aria-busy={runtime?.loading}>
+      {content}
+      {runtime?.loading && <span className="st-card-status" role="status">正在更新</span>}
+      {runtime?.error && <div className="st-card-status stale" title={runtime.error} role="status">
+        <AlertTriangle size={12} />上次数据{retryButton}
+      </div>}
+    </div>
+  );
+  if (runtime?.loading && !runtime.result) return (
+    <div className="dash-widget-loading" role="status"><Loader2 size={15} className="spin" />{t("dashboard.loadingData")}</div>
+  );
+  if (runtime?.error && !runtime.result) {
     const friendly = /no active connection/i.test(runtime.error)
-      ? "数据来源连接未连接 —— 请先在左侧「连接」面板连上该数据集绑定的数据库,看板才能取数。"
-      : runtime.error;
-    return <div className="dash-widget-state error"><AlertTriangle size={15} />{friendly}</div>;
+      ? "请先连接数据源，再重试" : runtime.error;
+    return <div className="dash-widget-state error"><AlertTriangle size={15} />
+      <span title={friendly}>{friendly}</span>{retryButton}</div>;
   }
   const result = runtime?.result;
   if (!result || result.columns.length === 0) {
@@ -152,8 +165,10 @@ export default function WidgetRenderer({ onTableChange, staticRender, widget, ru
       drillDimensions={drillDims}
       drillPath={drillPath}
       dimensionLabels={dimensionLabels}
-      onDrillDown={onDrillDown}
-      onDrillTo={onDrillTo}
+      onDrillDown={onDrillDown && ((value) => onDrillDown(widget.id, value))}
+      onDrillTo={onDrillTo && ((level) => onDrillTo(widget.id, level))}
     />,
   );
 }
+
+export default memo(WidgetRenderer);

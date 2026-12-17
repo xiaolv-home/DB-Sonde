@@ -1,5 +1,6 @@
 import { useWorkspaceReady } from "./WorkspaceOpening";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useObjectSnapshot, type ObjectSnapshot } from "./useObjectSnapshot";
 import { useViewportRange } from "./useGridWindow";
 import { Activity, Braces, Database, ChevronDown, ChevronUp, Eye, Loader2, RefreshCw, Search, Table2, Upload, Workflow } from "lucide-react";
 import { api } from "../lib/api";
@@ -7,9 +8,9 @@ import { useApp, type DatabaseTab, type TreeNode } from "../store/appStore";
 import type { RoutineInfo, TableInfo } from "../types";
 import { useI18n } from "../hooks/useI18n";
 import ProcessList from "./ProcessList";
+import { compareText } from "../lib/collate";
 
 const DataImportDialog = lazy(() => import("./DataImportDialog"));
-import { compareText } from "../lib/collate";
 
 type Category = "table" | "view" | "procedure" | "function";
 
@@ -34,6 +35,7 @@ function isRoutine(item: TableInfo | RoutineInfo): item is RoutineInfo {
 }
 
 type SortKey = "name" | "kind" | "engine" | "rows" | "size";
+type Sort = { key: SortKey; dir: "asc" | "desc" };
 function sortValue(item: TableInfo | RoutineInfo, key: SortKey): string | number | null {
   const routine = isRoutine(item);
   switch (key) {
@@ -49,12 +51,12 @@ function sortValue(item: TableInfo | RoutineInfo, key: SortKey): string | number
       return routine ? null : item.dataSize ?? null;
   }
 }
-function compareValues(a: string | number | null, b: string | number | null): number {
+function compareValues(a: string | number | null, b: string | number | null, direction: number): number {
   if (a == null && b == null) return 0;
   if (a == null) return 1; // nulls sort last
   if (b == null) return -1;
-  if (typeof a === "number" && typeof b === "number") return a - b;
-  return compareText(String(a), String(b));
+  if (typeof a === "number" && typeof b === "number") return direction * (a - b);
+  return direction * compareText(String(a), String(b));
 }
 
 function formatBytes(value?: number | null): string {
@@ -77,57 +79,38 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
     procedure: t("folder.procedures"),
     function: t("folder.functions"),
   };
-  // 成功拿到整批对象后一次替换。刷新期间不卸载表格,空结果也是有效快照。
-  const [snapshot, setSnapshot] = useState<{ tables: TableInfo[]; routines: RoutineInfo[] }>();
-  const tables = snapshot?.tables;
-  const routines = snapshot?.routines;
   const [category, setCategory] = useState<Category | "processes">("table");
-  const list = useRef<HTMLDivElement>(null);
   const [search, setSearch] = useState("");
-  const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" }>({ key: "name", dir: "asc" });
+  const [sort, setSort] = useState<Sort>({ key: "name", dir: "asc" });
   const toggleSort = (key: SortKey) =>
     setSort((s) => (s.key === key ? { key, dir: s.dir === "asc" ? "desc" : "asc" } : { key, dir: "asc" }));
   const kind = useApp((s) => s.meta[tab.connId]?.kind);
   const canProcesses = kind === "mysql" || kind === "mariadb" || kind === "postgres";
-  const [loading, setLoading] = useState(true);
-  useWorkspaceReady(!loading);
-  const [error, setError] = useState<string>();
   const [reloadKey, setReloadKey] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    setLoading(true);
-    Promise.all([
-      api.listTables(tab.connId, tab.database, tab.schema),
-      api.listRoutines(tab.connId, tab.database, tab.schema),
-    ])
-      .then(([nextTables, nextRoutines]) => {
-        if (cancelled) return;
-        setSnapshot({ tables: nextTables, routines: nextRoutines });
-        setError(undefined);
-      })
-      .catch((reason) => !cancelled && setError(String(reason)))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [tab.connId, tab.database, tab.schema, reloadKey]);
+  // A slow or unavailable routine catalogue must not hide readable tables and views.
+  const relations = useObjectSnapshot(tab, reloadKey, api.listTables);
+  const programs = useObjectSnapshot(tab, reloadKey, api.listRoutines);
+  const tables = relations.items;
+  const routines = programs.items;
+  const snapshot = category === "procedure" || category === "function" ? programs : relations;
+  const { items, loading, error } = snapshot;
+  useWorkspaceReady(!loading);
 
   const counts = useMemo(() => ({
-    table: tables?.filter(item => item.kind === "table").length ?? 0,
-    view: tables?.filter(item => item.kind === "view").length ?? 0,
-    procedure: routines?.filter(item => item.kind === "procedure").length ?? 0,
-    function: routines?.filter(item => item.kind === "function").length ?? 0,
+    table: tables?.filter(item => item.kind === "table").length ?? "—",
+    view: tables?.filter(item => item.kind === "view").length ?? "—",
+    procedure: routines?.filter(item => item.kind === "procedure").length ?? "—",
+    function: routines?.filter(item => item.kind === "function").length ?? "—",
   }), [tables, routines]);
   // 排序与筛选分开,搜索时不反复排序整个库。
   const sorted = useMemo(() => {
-    if (!tables || !routines || category === "processes") return [];
-    const source: (TableInfo | RoutineInfo)[] = category === "table" || category === "view" ? tables : routines;
+    if (!items || category === "processes") return [];
+    const source: BrowserObject[] = items;
     const mul = sort.dir === "asc" ? 1 : -1;
     return source.filter(item => item.kind === category)
-      .sort((a, b) => compareValues(sortValue(a, sort.key), sortValue(b, sort.key)) * mul);
-  }, [tables, routines, category, sort]);
+      .sort((a, b) => compareValues(sortValue(a, sort.key), sortValue(b, sort.key), mul));
+  }, [items, category, sort]);
   const query = search.trim().toLocaleLowerCase();
   const objects = useMemo(() => query ? sorted.filter(item =>
     [item.name, item.kind, item.comment, isRoutine(item) ? item.language : item.engine]
@@ -226,7 +209,7 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
             <input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={t("browser.search", { category: categoryLabels[category as Category] ?? "" })}
+              placeholder={t("browser.search", { category: categoryLabels[category] })}
               aria-label={t("browser.searchAria")}
             />
           </div>
@@ -234,49 +217,14 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
       </div>
 
       <section className="object-content">
-        {category !== "processes" && error && snapshot && (
+        {category !== "processes" && error && items && (
           <div className="object-refresh-error" role="alert">{t("browser.stale")} {error}</div>
         )}
         {category === "processes" ? (
           <ProcessList connId={tab.connId} kind={kind!} active={active} />
         ) : (
-          <div ref={list} className="object-grid-wrap" key={category} aria-busy={loading}>
-            {loading && !snapshot ? (
-              <div className="object-state"><Loader2 size={18} className="spin" /> {t("browser.loading")}</div>
-            ) : error && !snapshot ? (
-              <div className="object-state error">{error}</div>
-            ) : objects.length === 0 ? (
-              <div className="object-state">{t("browser.empty", { category: categoryLabels[category as Category] ?? "" })}</div>
-            ) : (
-              <table className="object-grid browser-objects" aria-rowcount={objects.length + 1}>
-                <thead>
-                  <tr>
-                    {([
-                      ["name", t("column.name"), false],
-                      ["kind", t("column.type"), false],
-                      ["engine", t("column.engineLanguage"), false],
-                      ["rows", t("column.estimatedRows"), true],
-                      ["size", t("column.size"), true],
-                    ] as [SortKey, string, boolean][]).map(([k, label, numeric]) => (
-                      <th
-                        key={k}
-                        className={`sortable${numeric ? " numeric" : ""}${sort.key === k ? " sorted" : ""}`}
-                        onClick={() => toggleSort(k)}
-                      >
-                        <span className="th-inner">
-                          {label}
-                          {sort.key === k &&
-                            (sort.dir === "asc" ? <ChevronUp size={13} /> : <ChevronDown size={13} />)}
-                        </span>
-                      </th>
-                    ))}
-                    <th>{t("column.comment")}</th>
-                  </tr>
-                </thead>
-                <ObjectRows viewport={list} objects={objects} openObject={openObject} />
-              </table>
-            )}
-          </div>
+          <ObjectList key={category} objects={objects} query={query} sort={sort} toggleSort={toggleSort}
+            openObject={openObject} snapshot={snapshot} label={categoryLabels[category]} />
         )}
       </section>
       {importOpen && (
@@ -299,42 +247,89 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
 const OBJECT_ROW_HEIGHT = 30;
 type BrowserObject = TableInfo | RoutineInfo;
 
-// 独立表体只重绘可见行。完整高度交给占位行,表头保持原生吸顶与列对齐。
-function ObjectRows({ viewport, objects, openObject }: {
-  viewport: RefObject<HTMLDivElement | null>;
+// The scroll element and its layout effect must mount together. A child effect
+// runs before React attaches a new parent ref when changing category.
+function ObjectList({ objects, query, sort, toggleSort, openObject, snapshot, label }: {
   objects: BrowserObject[];
+  query: string;
+  sort: Sort;
+  toggleSort: (key: SortKey) => void;
   openObject: (item: BrowserObject) => void;
+  snapshot: ObjectSnapshot<BrowserObject>;
+  label: string;
 }) {
   const { t } = useI18n();
+  const { loading, error, items } = snapshot;
+  const viewport = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (viewport.current) viewport.current.scrollTop = 0;
+  }, [query, sort]);
   const { rowStart, rowEnd } = useViewportRange(viewport, objects.length, OBJECT_ROW_HEIGHT);
   const start = Math.min(rowStart, objects.length);
   const end = Math.min(rowEnd, objects.length);
-  return <>
-    <RowSpacer count={start} />
-    <tbody>
-      {objects.slice(start, end).map((item, offset) => {
-        const routine = isRoutine(item);
-        const color = categoryColor[item.kind];
-        const RowIcon = categoryIcons[item.kind];
-        return (
-          <tr key={item.kind + ":" + item.name} aria-rowindex={start + offset + 2}
-            onDoubleClick={() => openObject(item)} className="openable" style={{ height: OBJECT_ROW_HEIGHT }}>
-            <td className="object-name" title={item.name}>
-              <span className="obj-name-cell">
-                <RowIcon size={13} style={{ color, flex: "0 0 auto" }} /> {item.name}
-              </span>
-            </td>
-            <td><span style={{ color }}>{t(`object.${item.kind}`)}</span></td>
-            <td>{routine ? item.language ?? "—" : item.engine ?? "—"}</td>
-            <td className="numeric">{!routine && item.estimatedRows != null ? item.estimatedRows.toLocaleString() : "—"}</td>
-            <td className="numeric">{!routine ? formatBytes(item.dataSize) : "—"}</td>
-            <td title={item.comment || undefined}>{item.comment || "—"}</td>
-          </tr>
-        );
-      })}
-    </tbody>
-    <RowSpacer count={objects.length - end} />
-  </>;
+  return (
+    <div ref={viewport} className="object-grid-wrap" aria-busy={loading}>
+      {objects.length === 0 ? (
+        error && !items ? <div className="object-state error" role="alert">{error}</div>
+          : loading && !items ? <div className="object-state"><Loader2 size={18} className="spin" /> {t("browser.loading")}</div>
+          : <div className="object-state">{t("browser.empty", { category: label })}</div>
+      ) : (
+        // Keep the full scroll extent while WebKit replaces rows and spacers.
+        <div className="object-grid-extent" style={{ minHeight: `calc(var(--object-header-height) + ${objects.length * OBJECT_ROW_HEIGHT}px)` }}>
+          <table className="object-grid browser-objects" aria-rowcount={objects.length + 1}>
+            <thead>
+              <tr>
+                {([
+                  ["name", t("column.name"), false],
+                  ["kind", t("column.type"), false],
+                  ["engine", t("column.engineLanguage"), false],
+                  ["rows", t("column.estimatedRows"), true],
+                  ["size", t("column.size"), true],
+                ] as [SortKey, string, boolean][]).map(([k, label, numeric]) => (
+                  <th
+                    key={k}
+                    className={`sortable${numeric ? " numeric" : ""}${sort.key === k ? " sorted" : ""}`}
+                    onClick={() => toggleSort(k)}
+                  >
+                    <span className="th-inner">
+                      {label}
+                      {sort.key === k &&
+                        (sort.dir === "asc" ? <ChevronUp size={13} /> : <ChevronDown size={13} />)}
+                    </span>
+                  </th>
+                ))}
+                <th>{t("column.comment")}</th>
+              </tr>
+            </thead>
+            <RowSpacer count={start} />
+            <tbody>
+              {objects.slice(start, end).map((item, offset) => {
+                const routine = isRoutine(item);
+                const color = categoryColor[item.kind];
+                const RowIcon = categoryIcons[item.kind];
+                return (
+                  <tr key={routine ? item.name + ":" + (start + offset) : item.name} aria-rowindex={start + offset + 2}
+                    onDoubleClick={() => openObject(item)} className="openable" style={{ height: OBJECT_ROW_HEIGHT }}>
+                    <td className="object-name" title={item.name}>
+                      <span className="obj-name-cell">
+                        <RowIcon size={13} style={{ color, flex: "0 0 auto" }} /> {item.name}
+                      </span>
+                    </td>
+                    <td><span style={{ color }}>{t(`object.${item.kind}`)}</span></td>
+                    <td>{routine ? item.language ?? "—" : item.engine ?? "—"}</td>
+                    <td className="numeric">{!routine && item.estimatedRows != null ? item.estimatedRows.toLocaleString() : "—"}</td>
+                    <td className="numeric">{!routine ? formatBytes(item.dataSize) : "—"}</td>
+                    <td title={item.comment || undefined}>{item.comment || "—"}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+            <RowSpacer count={objects.length - end} />
+          </table>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function RowSpacer({ count }: { count: number }) {

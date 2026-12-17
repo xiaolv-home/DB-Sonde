@@ -1,3 +1,4 @@
+import { useDismissTransition } from "../hooks/useDismissTransition";
 import { useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
@@ -47,6 +48,7 @@ function formatHistoryTime(ts: number, t: ReturnType<typeof useI18n>["t"]): stri
 }
 
 export default function QueryHistoryDialog({ currentConnId, currentTabId, onClose }: Props) {
+  const { ref, closing, dismiss } = useDismissTransition(onClose);
   const { t } = useI18n();
   const [entries, setEntries] = useState<QueryHistoryEntry[]>([]);
   const [query, setQuery] = useState("");
@@ -74,11 +76,11 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key === "Escape") dismiss();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [dismiss]);
 
   const filtered = useMemo(
     () =>
@@ -143,7 +145,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
   };
 
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div ref={ref} inert={closing} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && dismiss()}>
       <div
         className="modal"
         role="dialog"
@@ -164,7 +166,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                 <Trash2 size={13} /> {t("query.historyClear")}
               </button>
             )}
-            <button className="icon-btn" aria-label={t("action.close")} onClick={onClose}>
+            <button className="icon-btn" aria-label={t("action.close")} onClick={dismiss}>
               <X size={18} />
             </button>
           </div>

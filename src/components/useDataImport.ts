@@ -25,7 +25,7 @@ export interface ImportProps {
   onClose: () => void;
 }
 
-export function useDataImport({ connId, database, schema = "", initialTable, onClose }: ImportProps) {
+export function useDataImport({ connId, database, schema = "", initialTable, onClose }: ImportProps, onDismiss = onClose) {
   const { t } = useI18n();
   const connection = useApp(s => s.meta[connId]);
   const kind = connection?.kind;
@@ -61,11 +61,11 @@ export function useDataImport({ connId, database, schema = "", initialTable, onC
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !importingRef.current) onClose();
+      if (e.key === "Escape" && !importingRef.current) onDismiss();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
+  }, [onDismiss]);
 
   useEffect(() => {
     let alive = true;

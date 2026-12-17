@@ -1,3 +1,4 @@
+import { useRetainedContent } from "../../../hooks/useRetainedContent";
 import { readOnlyAnalysisProblem } from "../../../lib/databaseDialect";
 /**
  * 数据集工作台(铺满窗口)。
@@ -58,7 +59,9 @@ export default function DatasetStudio({ startId, usage, onClose }: {
   const [probeError, setProbeError] = useState<string>();
   const [tab, setTab] = useState<Tab>("fields");
   const [preview, setPreview] = useState<{ result?: QueryResult; error?: string; loading: boolean }>({ loading: false });
-  const [drawer, setDrawer] = useState<{ mode: "calc" | "group"; field?: DatasetField } | null>(null);
+  const [activeDrawer, setDrawer] = useState<{ mode: "calc" | "group"; field?: DatasetField } | null>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawer = useRetainedContent(activeDrawer, drawerRef);
 
   const kind = connections.find((c) => c.id === draft.connectionId)?.kind;
   const databases = useDatabases(draft.connectionId);
@@ -173,7 +176,7 @@ export default function DatasetStudio({ startId, usage, onClose }: {
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e) => {
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") { e.preventDefault(); e.stopPropagation(); void save(); }
-    if (e.key === "Escape" && drawer && !(e.target as HTMLElement).closest?.(".st-pop")) { e.preventDefault(); setDrawer(null); }
+    if (e.key === "Escape" && activeDrawer && !(e.target as HTMLElement).closest?.(".st-pop")) { e.preventDefault(); setDrawer(null); }
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => keyRef.current(e);
@@ -301,7 +304,7 @@ export default function DatasetStudio({ startId, usage, onClose }: {
         </main>
 
         {drawer && (
-          <DerivedDrawer key={`${drawer.mode}-${drawer.field?.name ?? "new"}`} dataset={draft} kind={kind} mode={drawer.mode} editing={drawer.field}
+          <DerivedDrawer ref={drawerRef} closing={!activeDrawer} key={`${drawer.mode}-${drawer.field?.name ?? "new"}`} dataset={draft} kind={kind} mode={drawer.mode} editing={drawer.field}
             onClose={() => setDrawer(null)}
             onSave={(field) => {
               patch({ fields: drawer.field ? draft.fields.map((f) => (f.name === drawer.field!.name ? { ...f, ...field } : f)) : [...draft.fields, field] });
