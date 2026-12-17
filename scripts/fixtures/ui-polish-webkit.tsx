@@ -500,7 +500,10 @@ function AssetsFixture() {
   wideGrid.scrollLeft=0; wideGrid.scrollTop=0; await nextPaint(); await nextPaint();
   mouse('mousedown',at(90,54)); await nextPaint();
   wideGrid.scrollLeft=168*40; wideGrid.scrollTop=29*40000; await nextPaint(); await nextPaint();
-  mouse('mouseover',at(90,54)); await nextPaint(); mouse('mouseup',at(90,54));
+  const endCell = at(90,54);
+  endCell.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,buttons:1}));
+  await waitForFrame(() => endCell.classList.contains('selected'), () => 'drag missed the target cell after scrolling');
+  mouse('mouseup',endCell);
   const selectionNodes = edges(wideGrid);
   check(selectionNodes.length===4, 'large selection generated per-cell outlines');
   wideGrid.scrollLeft=168*10; wideGrid.scrollTop=29*20000; await nextPaint(); await nextPaint();
@@ -509,14 +512,26 @@ function AssetsFixture() {
     const b = edge.getBoundingClientRect();
     return edge.isConnected && (b.bottom<=viewport.top || b.right<=viewport.left || b.top>=viewport.bottom || b.left>=viewport.right);
   }), 'virtual window drew a spurious selection border at the viewport edge');
-  const left = at(90,18), right = at(426,18);
-  mouse('mousedown',left);mouse('mouseup',left);await nextPaint();
-  commandDown(right);await nextPaint();
+  // React can commit a continuous mouse event after the next paint. Verify
+  // each range by column name as well as outline count, including after mouseup.
+  const selectedColumns = () => Array.from(wideGrid.querySelectorAll('.gh-cell.colsel .gh-name'),
+    node => node.textContent).join(',');
+  const expectColumns = (names: string, edgeCount: number) => waitForFrame(
+    () => selectedColumns() === names && edges(wideGrid).length === edgeCount,
+    () => 'expected ' + names + ' with ' + edgeCount + ' edges, got ' +
+      selectedColumns() + ' with ' + edges(wideGrid).length + ' edges');
+  const left = at(90,18);
+  mouse('mousedown',left);mouse('mouseup',left);
+  await expectColumns('c10',4);
+  commandDown(at(426,18));
+  await expectColumns('c10,c12',8);
   // Extend the second range backwards until it touches the first.
-  const third = at(258,18);
-  mouse('mouseover',third);await nextPaint();mouse('mouseup',third);
-  check(wideGrid.querySelectorAll('.gh-cell.colsel').length===3 && edges(wideGrid).length===4,
-    'dragging an additional column erased the original selection or left an internal line');
+  const middle = at(258,18);
+  middle.dispatchEvent(new MouseEvent('mouseover',{bubbles:true,buttons:1,metaKey:true}));
+  await expectColumns('c10,c11,c12',4);
+  mouse('mouseup',middle);
+  await nextPaint();
+  await expectColumns('c10,c11,c12',4);
   tests.push('selection: two-axis scrolling across 40k rows, attached borders and additive column drag');
   find('#open-tab-edit').click(); await nextPaint();
   check(currentGrid()===draft && draft.scrollLeft===7000 && draft.scrollTop===2320 && useApp.getState().dirtyTabs.edit,
@@ -544,19 +559,16 @@ function AssetsFixture() {
   const objectList = find('.object-grid-wrap');
   const objectTable = find('.object-grid');
   objectList.scrollTop=270000;
-  await sleep(90);
   const listRect = objectList.getBoundingClientRect();
-  const name = document.elementFromPoint(listRect.x+48,listRect.y+47)?.closest('tr')?.querySelector('.object-name');
-  check(name?.textContent?.trim()==='order_09000' && objectTable.querySelectorAll('.openable').length<90,
-    'large object list did not render the expected window');
+  const expectObject = (y: number, name: string) => waitForFrame(
+    () => document.elementFromPoint(listRect.x + 48, y)?.closest('tr')?.querySelector('.object-name')
+      ?.textContent?.trim() === name, () => 'missing visible object ' + name);
+  await expectObject(listRect.y + 47, 'order_09000');
+  check(objectTable.querySelectorAll('.openable').length < 90, 'large object list mounted offscreen rows');
   objectList.scrollTop = objectList.scrollHeight;
-  await sleep(100);
-  const bottomName = document.elementFromPoint(listRect.x + 48, listRect.bottom - 16)?.closest('tr')?.querySelector('.object-name');
-  check(bottomName?.textContent?.trim() === 'order_11999', 'jump to the end skipped the last object');
+  await expectObject(listRect.bottom - 16, 'order_11999');
   objectList.scrollTop = 0;
-  await sleep(80);
-  check(document.elementFromPoint(listRect.x + 48, listRect.y + 47)?.closest('tr')?.querySelector('.object-name')
-    ?.textContent?.trim() === 'order_00000', 'jump to the top skipped the first object');
+  await expectObject(listRect.y + 47, 'order_00000');
   objectList.scrollTop=360;
   let rejectRefresh!: (error: Error) => void;
   api.listTables = () => new Promise((_,reject) => { rejectRefresh = reject; });
