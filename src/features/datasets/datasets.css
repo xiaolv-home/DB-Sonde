@@ -10,15 +10,15 @@
 }
 .ds-home-card:hover { border-color: var(--accent); }
 .ds-home-card > svg { color: var(--accent); }
-.ds-home-card b { font-size: 14px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ds-home-card small { color: var(--text-3); font-size: 12px; }
+.ds-home-card b { font-size: var(--fs-14); font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ds-home-card small { color: var(--text-3); font-size: var(--fs-12); }
 .ds-home-new { justify-content: center; align-items: center; border-style: dashed; color: var(--text-3); min-height: 96px; }
 .ds-home-new > svg { color: inherit; }
 .ds-home-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 70px 20px; color: var(--text-3); text-align: center; }
 .ds-home-empty > svg { color: var(--accent); }
-.ds-home-empty b { color: var(--text); font-size: 15px; }
-.ds-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: 11.5px;
+.ds-home-empty b { color: var(--text); font-size: var(--fs-15); }
+.ds-badge { display: inline-flex; align-items: center; padding: 1px 8px; border-radius: 999px; font-size: var(--fs-11-5);
   background: color-mix(in srgb, var(--accent) 14%, transparent); color: var(--accent); white-space: nowrap; }
 
 .ds-home-fields { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
-.ds-home-fields > span { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-size: 11.5px; }
+.ds-home-fields > span { display: inline-flex; align-items: center; gap: 3px; padding: 1px 6px; border-radius: 4px; background: var(--surface-2); color: var(--text-2); font-size: var(--fs-11-5); }

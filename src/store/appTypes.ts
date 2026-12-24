@@ -126,6 +126,7 @@ export interface RoutineTab {
 export type WorkspaceTab = RoutineTab | QueryTab | DatabaseTab | TableTab | DashboardTab | PythonTab | AnalysisTab;
 export interface SavedQuery {
     id: string;
+    readOnly?: boolean;
     name: string;
     sql: string;
     connId?: string;

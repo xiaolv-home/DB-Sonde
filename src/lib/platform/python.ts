@@ -60,6 +60,7 @@ export interface PyStatus {
   bundled: boolean;
   /** 没内置时,这个平台能不能一键下载(有预建运行时且校验和已配置)。 */
   downloadable: boolean;
+  downloading: boolean;
   /** 下载进度 0-100;解压阶段看 extracting。 */
   progress: number;
   version: string;
@@ -77,6 +78,7 @@ const NO_PY: PyStatus = {
   extracting: false,
   bundled: false,
   downloadable: false,
+  downloading: false,
   progress: 0,
   version: "",
   python: null,

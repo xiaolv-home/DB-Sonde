@@ -82,19 +82,11 @@ export function sanitizeIdentifier(raw: string, fallback: string): string {
 function normalizeSheet(name: string, matrix: string[][], firstRowIsHeader = true): ParsedTabularSheet {
   if (matrix.length === 0) return { name, headers: [], rows: [] };
   const colCount = matrix[0].length;
-  const rawHeaders = firstRowIsHeader
+  // Preserve source identifiers. Only generated CREATE TABLE columns need
+  // sanitized, unique names. A renamed heading could bind to another DB field.
+  const headers = firstRowIsHeader
     ? matrix[0]
-    : Array.from({ length: colCount }, (_, i) => `col_${i + 1}`);
-  const used = new Set<string>();
-  const headers = rawHeaders.map((h, i) => {
-    const base = h.trim() || `col_${i + 1}`;
-    let candidate = base;
-    for (let n = 2; used.has(candidate.toLowerCase()); n++) {
-      candidate = `${base}_${n}`;
-    }
-    used.add(candidate.toLowerCase());
-    return candidate;
-  });
+    : Array.from({ length: colCount }, (_, i) => "col_" + (i + 1));
   const dataRows = firstRowIsHeader ? matrix.slice(1) : matrix;
   if (dataRows.length > IMPORT_MAX_ROWS) {
     throw new Error(`单次导入最多支持 ${IMPORT_MAX_ROWS.toLocaleString()} 行，当前文件有 ${dataRows.length.toLocaleString()} 行`);
@@ -167,11 +159,15 @@ export function inferColumnMappings(
   kind?: DbKind,
   existingColumns?: ColumnInfo[],
 ): ImportColumnMapping[] {
-  const existingByLower = new Map<string, ColumnInfo>();
+  const byName = new Map<string, ColumnInfo>();
+  const byLower = new Map<string, ColumnInfo | null>();
   for (const col of existingColumns ?? []) {
-    existingByLower.set(col.name.toLowerCase(), col);
+    byName.set(col.name, col);
+    const key = col.name.toLowerCase();
+    byLower.set(key, byLower.has(key) ? null : col);
   }
 
+  const exactNames = new Set(sheet.headers);
   const usedNames = new Set<string>();
   return sheet.headers.map((header, idx) => {
     let nonEmpty = 0;
@@ -186,13 +182,14 @@ export function inferColumnMappings(
     let fractionalDigits = 0;
 
     for (let r = 0; r < sheet.rows.length; r++) {
-      const raw = (sheet.rows[r]?.[idx] ?? "").trim();
+      const source = sheet.rows[r]?.[idx] ?? "";
+      maxLen = Math.max(maxLen, source.length);
+      const raw = source.trim();
       if (raw === "") {
         hasEmpty = true;
         continue;
       }
       nonEmpty++;
-      maxLen = Math.max(maxLen, raw.length);
       // Preserve leading-zero strings like '00123' or >18-digit numbers as text!
       const hasLeadingZero = /^-?0\d+$/.test(raw);
       if (hasLeadingZero || !/^-?\d+$/.test(raw) || raw.replace("-", "").length > 18) {
@@ -233,28 +230,21 @@ export function inferColumnMappings(
     }
 
     if (existingColumns && existingColumns.length > 0) {
-      const matched =
-        existingByLower.get(header.trim().toLowerCase()) ??
-        existingByLower.get(sanitizeIdentifier(header, "").toLowerCase());
-      if (matched) {
-        return {
-          sourceIndex: idx,
-          sourceHeader: header,
-          enabled: true,
-          targetName: matched.name,
-          sqlType: matched.dataType,
-          logicalKind: inferLogicalFromDbType(matched.dataType, logical),
-          nullable: matched.nullable,
-        };
-      }
+      // Quoted columns can differ only in case. Never guess between two matches.
+      const key = header.trim().toLowerCase();
+      const guess = byLower.has(key) ? byLower.get(key) : byLower.get(sanitizeIdentifier(header, "").toLowerCase());
+      const candidate = byName.get(header) ?? (guess && !exactNames.has(guess.name) ? guess : undefined);
+      const matched = candidate && !usedNames.has(candidate.name) ? candidate : undefined;
+      if (matched) usedNames.add(matched.name);
+      const target = matched ?? existingColumns[0];
       return {
         sourceIndex: idx,
-        sourceHeader: header,
-        enabled: false,
-        targetName: existingColumns[0].name,
-        sqlType: existingColumns[0].dataType,
-        logicalKind: logical,
-        nullable: true,
+        sourceHeader: header || "#" + (idx + 1),
+        enabled: !!matched,
+        targetName: matched?.name ?? "",
+        sqlType: target.dataType,
+        logicalKind: inferLogicalFromDbType(target.dataType, logical),
+        nullable: target.nullable,
       };
     }
 
@@ -276,7 +266,7 @@ export function inferColumnMappings(
 
     return {
       sourceIndex: idx,
-      sourceHeader: header,
+      sourceHeader: header || "#" + (idx + 1),
       enabled: true,
       targetName,
       sqlType,
@@ -318,6 +308,18 @@ export function buildCreateTableDdl(
   return `CREATE TABLE ${target} (\n${defs.join(",\n")}\n)${suffix}`;
 }
 
+/** Check a validated decimal literal by moving its decimal point, without rounding or expanding exponents. */
+function fitsDecimal(value: string, precision: number, scale: number): boolean {
+  const [mantissa, exponent = "0"] = value.replace(/^[+-]/, "").split(/[eE]/);
+  const [whole, fraction = ""] = mantissa.split(".");
+  const digits = whole + fraction;
+  const first = digits.search(/[1-9]/);
+  if (first < 0) return true;
+  const point = whole.length + Number(exponent);
+  const end = digits.replace(/0+$/, "").length;
+  return point - first <= precision - scale && end - point <= scale;
+}
+
 function importLiteral(raw: string, mapping: ImportColumnMapping, kind: DbKind | undefined, rowNumber: number): string {
   const trimmed = raw.trim();
   const invalid = (reason: string) => new Error("数据第 " + rowNumber + " 行，列「" + mapping.sourceHeader + "」：" + reason);
@@ -338,11 +340,8 @@ function importLiteral(raw: string, mapping: ImportColumnMapping, kind: DbKind |
     const pattern = mapping.logicalKind === "integer" ? /^[+-]?\d+$/ : /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
     if (!pattern.test(trimmed)) throw invalid("不是有效数字");
     const defined = /(?:decimal|numeric|number)\s*\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\)/i.exec(mapping.sqlType);
-    if (defined && !/[eE]/.test(trimmed)) {
-      const [whole, fraction = ""] = trimmed.replace(/^[+-]/, "").split(".");
-      const scale = Number(defined[2] ?? 0);
-      if (whole.replace(/^0+/, "").length > Number(defined[1]) - scale || fraction.replace(/0+$/, "").length > scale)
-        throw invalid("数字超出目标列的精度或小数位数");
+    if (defined && !fitsDecimal(trimmed, Number(defined[1]), Number(defined[2] ?? 0))) {
+      throw invalid("数字超出目标列的精度或小数位数");
     }
     return trimmed;
   }
@@ -364,12 +363,13 @@ export function buildImportSqlBatch(opts: {
   const active = mappings.filter(m => m.enabled);
   if (active.length === 0) throw new Error("请至少选择一列要导入的字段");
   if (active.some(col => !col.targetName.trim())) throw new Error("已启用的字段需要填写目标列名");
-  const cleanTable = table.trim();
-  if (!cleanTable) throw new Error("请输入目标表名");
+  // Existing identifiers come directly from metadata. Trimming can target a different table.
+  const cleanTable = mode === "create" ? table.trim() : table;
+  if (!cleanTable.trim()) throw new Error("请输入目标表名");
 
   const seenTargets = new Set<string>();
   for (const col of active) {
-    const key = col.targetName.trim().toLowerCase();
+    const key = mode === "create" ? col.targetName.trim().toLowerCase() : col.targetName;
     if (seenTargets.has(key)) throw new Error(`目标列名重复：${col.targetName}`);
     seenTargets.add(key);
   }
@@ -385,7 +385,7 @@ export function buildImportSqlBatch(opts: {
 
   if (rows.length === 0) return statements;
 
-  const colList = active.map((c) => quoteIdent(kind, c.targetName.trim())).join(", ");
+  const colList = active.map((c) => quoteIdent(kind, mode === "create" ? c.targetName.trim() : c.targetName)).join(", ");
   const batchSize = Math.max(1, opts.batchSize ?? (kind === "oracle" ? 50 : IMPORT_BATCH_SIZE));
 
   for (let start = 0; start < rows.length; start += batchSize) {

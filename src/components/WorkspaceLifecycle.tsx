@@ -26,6 +26,10 @@ export default function WorkspaceLifecycle() {
         await flushScriptWrites();
         persistWorkspace(useApp.getState());
         await flushQueryHistory();
+        if (inTauri) {
+          const { flushCanvasWindow } = await import("../lib/platform/canvasWindowSync");
+          await flushCanvasWindow();
+        }
       }
       if (inTauri) await api.finishWorkspaceExit();
       else { leaving.current = false; setBusy(false); setConfirming(false); }

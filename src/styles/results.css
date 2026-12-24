@@ -17,7 +17,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-14);
   text-align: center;
 }
 .cf-val {
@@ -29,7 +29,7 @@
   border-radius: 6px;
   background: var(--surface);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-14);
   font-family: var(--mono);
 }
 .cf-val:focus {
@@ -46,7 +46,7 @@
   height: 30px;
   border: 1px solid transparent;
   border-radius: 6px;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   cursor: default;
 }
 .cf-add {
@@ -79,7 +79,7 @@
   background: var(--surface-2);
 }
 .gfb-label {
-  font-size: 12px;
+  font-size: var(--fs-12);
   font-weight: 600;
   color: var(--text-3);
 }
@@ -93,7 +93,7 @@
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
   color: var(--text);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   font-family: var(--mono);
   white-space: nowrap;
   overflow: hidden;
@@ -115,11 +115,11 @@
   color: var(--red-ink);
 }
 .gfb-and {
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--text-3);
 }
 .gfb-clear {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--text-2);
   cursor: default;
 }
@@ -135,11 +135,11 @@
 .sidebar-empty h4 {
   margin: 12px 0 6px;
   color: var(--text-2);
-  font-size: 16px;
+  font-size: var(--fs-16);
 }
 .sidebar-empty p {
   margin: 0 0 16px;
-  font-size: 15px;
+  font-size: var(--fs-15);
   line-height: 1.5;
 }
 
@@ -150,8 +150,9 @@
   position: absolute;
   inset: 0;
   overflow: auto;
+  overflow-anchor: none;
   font-family: var(--mono);
-  font-size: var(--size-ui);
+  font-size: var(--data-size);
   background: var(--surface);
   font-variant-numeric: tabular-nums;
 }
@@ -169,7 +170,7 @@
   min-width: 100%;
 }
 .grid-head {
-  height: 40px;
+  height: max(40px, 2.45em);
   position: sticky;
   top: 0;
   z-index: 3;
@@ -183,7 +184,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 39px;
+  height: 100%;
   padding: 0 11px;
   border-right: 1px solid var(--divider);
   color: var(--text);
@@ -195,7 +196,7 @@
 .gh-cell .gh-type {
   color: var(--text-3);
   font-weight: 450;
-  font-size: 10px;
+  font-size: max(10px, var(--data-size) - 3px);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -226,7 +227,7 @@
   align-items: center;
   justify-content: flex-end;
   padding: 0 8px;
-  font-size: var(--size-meta);
+  font-size: max(10px, var(--data-size) - 2px);
 }
 .grid-head .gh-gutter {
   z-index: 4;
@@ -260,6 +261,7 @@
   overflow: hidden;
 }
 .g-cell-text {
+  line-height: 1.2;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -364,7 +366,7 @@
   background: var(--surface-3);
   border: 1px solid var(--border-2);
   box-shadow: var(--shadow-sm);
-  font-size: 14.5px;
+  font-size: var(--fs-14-5);
 }
 .sel-info .si-count {
   font-weight: 600;
@@ -390,7 +392,7 @@
   background: var(--surface-3);
   border: 1px solid var(--border-2);
   box-shadow: var(--shadow-sm);
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 .agg-info .agg-grip {
   width: 8px;
@@ -412,7 +414,7 @@
   background: var(--surface-2);
   color: var(--text-2);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-13);
   padding: 0 4px;
   outline: none;
   cursor: default;
@@ -425,7 +427,7 @@
 }
 .agg-info .agg-n {
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
 }
 
 /* floating save/discard bar for staged edits */
@@ -445,7 +447,7 @@
   box-shadow: var(--shadow);
 }
 .edit-bar .ec-count {
-  font-size: 15.5px;
+  font-size: var(--fs-15-5);
   font-weight: 600;
   color: var(--amber);
 }
@@ -453,7 +455,7 @@
   color: var(--red);
 }
 .edit-bar .ec-hint {
-  font-size: 14px;
+  font-size: var(--fs-14);
   color: var(--text-3);
   font-family: var(--mono);
 }
@@ -481,7 +483,7 @@
   align-items: center;
   gap: 5px;
   margin-left: auto;
-  font-size: 14.5px;
+  font-size: var(--fs-14-5);
 }
 .structure-summary .editable-ok { color: var(--green); }
 .structure-summary .editable-off { color: var(--amber); }
@@ -532,7 +534,7 @@
   padding: 16px 18px;
   color: var(--red);
   font-family: var(--mono);
-  font-size: 15.5px;
+  font-size: var(--fs-15-5);
   white-space: pre-wrap;
   line-height: 1.55;
 }
@@ -556,7 +558,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 14.5px;
+  font-size: var(--fs-14-5);
   color: var(--text-2);
 }
 .chart-canvas {
@@ -574,10 +576,15 @@
   background: var(--surface-2);
   color: var(--text-2);
   cursor: default;
-  font-size: 14.5px;
+  font-size: var(--fs-14-5);
 }
 .ychip.on {
   background: var(--accent-soft);
   border-color: var(--accent-border);
   color: var(--text);
 }
+
+.grid[data-types="false"] .gh-type { display: none; }
+.grid[data-types="false"] .grid-head { height: max(30px, 1.8em); }
+.grid[data-column-lines="false"] :is(.gh-cell, .g-cell) { border-right-color: transparent; }
+.grid .cell-editor { max-height: 100%; }

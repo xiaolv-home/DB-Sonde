@@ -113,7 +113,7 @@ export default function ExplainPanel({ connId, database, kind, plan, loading, er
           borderBottom: "1px solid var(--border)",
           background: summaryTone.bg,
           flexWrap: "wrap",
-          fontSize: 12.5,
+          fontSize: "var(--fs-12-5)",
         }}
       >
         {plan.summarySeverity === "ok" ? (
@@ -190,7 +190,7 @@ export default function ExplainPanel({ connId, database, kind, plan, loading, er
                                   display: "inline-block",
                                   padding: "1px 7px",
                                   borderRadius: 999,
-                                  fontSize: 11.5,
+                                  fontSize: "var(--fs-11-5)",
                                   fontWeight: 600,
                                   background: c.bg,
                                   color: c.fg,
@@ -242,7 +242,7 @@ export default function ExplainPanel({ connId, database, kind, plan, loading, er
                         "—"
                       )}
                     </td>
-                    <td className="mono muted" style={{ fontSize: 11.5, maxWidth: 340, wordBreak: "break-word" }}>
+                    <td className="mono muted" style={{ fontSize: "var(--fs-11-5)", maxWidth: 340, wordBreak: "break-word" }}>
                       {step.detail || "—"}
                     </td>
                   </tr>

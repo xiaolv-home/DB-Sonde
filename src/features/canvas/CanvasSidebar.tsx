@@ -22,7 +22,7 @@ export function CanvasSidebar({
   dirty: boolean;
   renaming: string | null;
   onClose: () => void;
-  onCreate: () => void;
+  onCreate?: () => void;
   onOpen: (id: string) => void;
   onStartRename: (id: string) => void;
   onCancelRename: () => void;
@@ -44,7 +44,7 @@ export function CanvasSidebar({
         )}
         <b>链路画布</b>
         <div className="toolbar-spacer" />
-        <button className="icon-btn" title="新建画布" onClick={onCreate}>
+        <button className="icon-btn" title="新建画布" disabled={!onCreate} onClick={onCreate}>
           <Plus size={16} />
         </button>
       </div>
@@ -55,7 +55,9 @@ export function CanvasSidebar({
             key={d.id}
             className={`cv-doc ${d.id === activeId ? "on" : ""}`}
             onClick={() => onOpen(d.id)}
-            onDoubleClick={() => onStartRename(d.id)}
+            onDoubleClick={(event) => {
+              if (!(event.target as Element).closest("button, input")) onStartRename(d.id);
+            }}
           >
             {renaming === d.id ? (
               <input
@@ -66,6 +68,7 @@ export function CanvasSidebar({
                 onClick={(e) => e.stopPropagation()}
                 onBlur={(e) => onCommitRename(d.id, e.target.value)}
                 onKeyDown={(e) => {
+                  if (e.nativeEvent.isComposing) return;
                   if (e.key === "Enter") e.currentTarget.blur();
                   if (e.key === "Escape") onCancelRename();
                 }}

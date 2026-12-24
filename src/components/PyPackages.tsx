@@ -2,7 +2,7 @@ import { useDismissTransition } from "../hooks/useDismissTransition";
 import { useEffect, useRef, useState } from "react";
 import { X, Loader2, Download, Globe, Package } from "lucide-react";
 import { api } from "../lib/api";
-import { inTauri } from "../lib/mockBackend";
+import { createPythonTask } from "../lib/pythonTask";
 import { useBatchedLines } from "../hooks/useBatchedLines";
 
 /** Common data-work packages not in the bundled core — one click to install. */
@@ -31,11 +31,10 @@ export default function PyPackages({ onClose, initial }: { onClose: () => void; 
   const [running, setRunning] = useState(false);
   /* pip 的输出也是一行行来的,同样攒批 —— 装个大包能刷出上千行。 */
   const { lines: out, push: pushOut, flush: flushOut, reset: resetOut } = useBatchedLines<Line>();
-  const runIdRef = useRef("");
-  const unlistenRef = useRef<null | (() => void)>(null);
+  const [task] = useState(() => createPythonTask(api.pythonStop));
   const outRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => () => unlistenRef.current?.(), []);
+  useEffect(() => task.dispose, [task]);
   useEffect(() => {
     const el = outRef.current;
     if (el) el.scrollTop = el.scrollHeight;
@@ -49,63 +48,35 @@ export default function PyPackages({ onClose, initial }: { onClose: () => void; 
       return n;
     });
 
-  const beginStream = async (label: string) => {
-    const runId = crypto.randomUUID();
-    runIdRef.current = runId;
+  const beginStream = (label: string, launch: (id: string) => Promise<void>) => {
+    if (running) return;
     resetOut([{ kind: "sys", text: label }]);
-    setRunning(true);
-    if (inTauri) {
-      const { listen } = await import("@tauri-apps/api/event");
-      unlistenRef.current?.();
-      unlistenRef.current = await listen<{ runId: string; kind: string; text?: string; lines?: string[]; code?: number }>(
-        "python://event",
-        (e) => {
-          const p = e.payload;
-          if (p.runId !== runIdRef.current) return;
-          if (p.kind === "exit") {
-            const ok = (p.code ?? 0) === 0;
-            pushOut({ kind: "exit", text: ok ? "— 完成 ✓" : `— 失败(退出码 ${p.code})` });
-            flushOut();   // 收尾那条立刻显示
-            setRunning(false);
-            unlistenRef.current?.();
-            unlistenRef.current = null;
-          } else {
-            const items = p.lines ?? (p.text !== undefined ? [p.text] : []);
-            for (const text of items) {
-              pushOut({ kind: p.kind as Line["kind"], text });
-            }
-          }
-        },
-      );
-    }
-    return runId;
+    void task.start({
+      launch,
+      busy: setRunning,
+      error: error => {
+        pushOut({ kind: "err", text: String(error) });
+        flushOut();
+      },
+      event: p => {
+        if (p.kind === "exit") {
+          pushOut({ kind: "exit", text: p.code === 0 ? "— 完成 ✓" : "— 失败，退出码 " + (p.code ?? "未知") });
+          flushOut();
+          return;
+        }
+        for (const text of p.lines ?? (p.text !== undefined ? [p.text] : [])) {
+          pushOut({ kind: p.kind as Line["kind"], text });
+        }
+      },
+    });
   };
 
-  const install = async () => {
-    if (running) return;
+  const install = () => {
     const pkgs = [...picked, ...custom.split(/[\s,]+/).filter(Boolean)];
-    if (pkgs.length === 0) return;
-    const runId = await beginStream(`▶ pip install ${pkgs.join(" ")}`);
-    try {
-      await api.pyPipInstall(runId, pkgs);
-    } catch (e) {
-      pushOut({ kind: "err", text: String(e) });
-      flushOut();
-      setRunning(false);
-    }
+    if (pkgs.length) beginStream("▶ pip install " + pkgs.join(" "), id => api.pyPipInstall(id, pkgs));
   };
-
-  const installPlaywright = async () => {
-    if (running) return;
-    const runId = await beginStream("▶ playwright install chromium(浏览器内核,约 140MB)");
-    try {
-      await api.pyPlaywrightInstall(runId);
-    } catch (e) {
-      pushOut({ kind: "err", text: String(e) });
-      flushOut();
-      setRunning(false);
-    }
-  };
+  const installPlaywright = () =>
+    beginStream("▶ playwright install chromium(浏览器内核,约 140MB)", api.pyPlaywrightInstall);
 
   return (
     <div ref={ref} inert={closing} className="pkg-overlay" onMouseDown={dismiss}>

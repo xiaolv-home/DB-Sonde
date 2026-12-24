@@ -32,7 +32,6 @@ interface Props {
   datasets: DashboardDataset[];
   metrics: DashboardMetricDefinition[];
   runtime: Record<string, DashboardRuntimeData>;
-  scope: { start: string; end: string };
   componentFilterValues: ComponentFilterValueMap;
   onComponentFiltersChange: (widgetId: string, value: ComponentFilterValue) => void;
   selection?: string[];
@@ -61,7 +60,6 @@ export default function DashboardCanvas({
   datasets,
   metrics,
   runtime,
-  scope,
   componentFilterValues,
   onComponentFiltersChange,
   selection = [],
@@ -184,7 +182,7 @@ export default function DashboardCanvas({
         <span className="toolbar-spacer" />{actions(widget)}
       </header>
       {widget.subtitle && <div className="dash-widget-sub">{widget.subtitle}</div>}
-      {widget.filtersEnabled && widget.type !== "container" && <ComponentFilterBar widget={widget} dataset={datasetOf(widget, datasets)} scope={scope} value={componentFilterValues[widget.id]} onChange={(value) => onComponentFiltersChange(widget.id, value)} />}
+      {widget.filtersEnabled && widget.type !== "container" && <ComponentFilterBar widget={widget} widgets={widgets} runtime={runtime} result={runtime[widget.id]?.result} dataset={datasetOf(widget, datasets)} value={componentFilterValues[widget.id]} onChange={(value) => onComponentFiltersChange(widget.id, value)} />}
       <div className="dash-widget-body" style={{ padding: ap.padding != null ? ap.padding : undefined }}>{widget.type === "container" ? renderContainer(widget) : renderWidget(widget)}</div>
       {widget.footnote && <div className="dash-widget-foot">{widget.footnote}</div>}
       {!reading && !(selection.length > 1 && selected.has(widget.id)) && <button className="dash-resize" aria-label={t("dashboard.resizeWidget")} onPointerDown={(event) => begin(event, widget, true)}><Maximize2 size={11} /></button>}

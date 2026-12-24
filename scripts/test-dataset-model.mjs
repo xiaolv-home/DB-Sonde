@@ -265,7 +265,14 @@ try {
     `multi-condition join: ${multiSql}`);
   // 没填完的条件不该产出半截 SQL
   const halfCond = { ...multi, source: { ...multi.source, joins: [{ ...multi.source.joins[0], on: [{ field: 'x', targetAlias: 's', targetField: '' }] }] } };
-  assert(buildDatasetSql(halfCond, 'mysql').includes('ON 1 = 1'), 'an unfinished condition does not emit half an expression');
+  const partial = { ...multi, source: { ...multi.source, joins: [
+    { ...multi.source.joins[0], on: [...multi.source.joins[0].on, ...halfCond.source.joins[0].on] },
+  ] } };
+  for (const invalid of [noOn, halfCond, partial]) {
+    assert.match(validateDataset(invalid), /关联字段/);
+    assert.throws(() => buildDatasetSql(invalid, 'mysql'), /关联字段/);
+    assert.throws(() => buildWidgetSql(invalid, { dimensions: [], measures: [] }, 'mysql'), /关联字段/);
+  }
 
   // --- 计算字段:表达式里的字段名换成真实引用 ---
   const calcDs = {

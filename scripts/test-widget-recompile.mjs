@@ -4,6 +4,7 @@
 // 这里盯住 executeDataset 会照着原料重编。
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
+import { DatabaseSync } from 'node:sqlite';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -16,6 +17,8 @@ try {
     stdin: {
       contents: `
         export { createDatasetQueryRuntime } from './src/features/dashboard/queryRuntime';
+        export { semanticDataset } from './src/features/dashboard/semantic';
+        export { planWidgetReads, comparisonDataset, componentQueryDataset } from './src/features/dashboard/widgetPlan';
         export { resolveWidgetDatasets } from './src/features/dashboard/resolveDatasets';
       `,
       resolveDir: resolve('.'), loader: 'ts',
@@ -23,7 +26,7 @@ try {
     outfile, bundle: true, platform: 'node', format: 'cjs', logLevel: 'silent',
   });
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };
-  const { createDatasetQueryRuntime, resolveWidgetDatasets } = createRequire(import.meta.url)(outfile);
+  const { createDatasetQueryRuntime, resolveWidgetDatasets, planWidgetReads, comparisonDataset, componentQueryDataset, semanticDataset } = createRequire(import.meta.url)(outfile);
 
   const sqls = [];
   const runtime = createDatasetQueryRuntime({
@@ -109,9 +112,9 @@ try {
   const inner = sqls.at(-1);
   assert(/WHERE[\s\S]*region/i.test(inner), `等值条件要落进 SQL: ${inner}`);
   assert(/'A', 'B'/.test(inner), `多选要展开成 IN: ${inner}`);
-  assert.deepEqual(seen.at(-1).map((f) => f.kind), ['text'],
-    '只有"包含"留给后端包在外面,等值的已经编进去了,再包一次就是双重条件');
-  assert(!/'华'(?!东)/.test(inner), `"包含"不能被编成等值条件(那样只剩名字正好叫「华」的行): ${inner}`);
+  assert.deepEqual(seen.at(-1), [], '分组后没有 region，包含条件和等值条件都必须先筛明细');
+  assert.match(inner, /LOCATE\(LOWER\('华'\), LOWER\(.region.\)\) > 0/i);
+  assert.doesNotMatch(inner, /region.\s*=\s*'华'/i, '包含条件不能被编成完全匹配');
 
   // 存下来的下钻链可能指向一个后来被删掉、或者标成「不保留」的字段。按它编 SQL 就是
   // 引用一个不存在的列,整张卡片报错 —— 不如当没配这一层,照原来的维度出图。
@@ -122,7 +125,82 @@ try {
   assert(!/GROUP BY[\s\S]*region/i.test(fallback), `钻的那一列没了就别按它分组: ${fallback}`);
   assert(/sale_date/.test(fallback), '退回原来的维度,而不是报错或者空表');
 
-  console.log('widget recompile: 18 assertions passed');
+  // 直接执行最终 SQL。战区是饼图唯一的分组，督导、门店、日期都不在结果列里。
+  const db = new DatabaseSync(':memory:');
+  try {
+    db.exec(`CREATE TABLE sales(sale_date TEXT, region TEXT, supervisor TEXT, store TEXT, amount REAL);
+      INSERT INTO sales VALUES
+        ('2026-01-01','北京','甲','A',1),
+        ('2026-01-15 23:59:59','北京','甲','A',2),
+        ('2026-01-20','天津','乙','B',4),
+        ('2026-01-31','北京','甲','A',8),
+        ('2026-02-01','北京','甲','A',16),
+        ('2026-01-15','范围外','丙','C',32);`);
+    let requests = 0;
+    const session = createDatasetQueryRuntime({
+      readCatalog: () => [], dialectFor: () => 'sqlite',
+      readQuery: async (_id, _db, sql, _rows, filters) => {
+        requests++;
+        assert.deepEqual(filters, []);
+        const rows = db.prepare(sql).all().map(row => Object.values(row));
+        return { columns: [], rows, elapsedMs: 0, truncated: false };
+      },
+    });
+    const ds = { ...dataset, source: { kind: 'sql', sql: 'SELECT * FROM sales' },
+      fields: [...dataset.fields, { name: 'supervisor', role: 'dimension' }] };
+    const six = ['北京', '天津', '河北', '江苏', '山东', '辽宁'];
+    const pie = { ...widget, type: 'pie', filtersEnabled: true, filterFields: ['date', 'region', 'store', 'supervisor'],
+      bindings: { ...widget.bindings, dimensions: ['region'], conditions: [{ field: 'region', op: 'in', values: six }] } };
+    const jan = { start: '2026-01-01', end: '2026-01-31' };
+    const feb = { start: '2026-02-01', end: '2026-02-28' };
+    const fixed = { start: '2026-01-10', end: '2026-02-28' };
+    const legacyCard = { type: 'kpi', id: 'legacy', bindings: { metricIds: ['m'], secondaryMetricIds: [] } };
+    const metric = { id: 'm', key: 'amount', name: '金额' };
+    const legacy = semanticDataset(legacyCard, [metric]);
+    const historical = { start: '2001-01-01', end: '2001-01-31' };
+    assert.deepEqual(componentQueryDataset(legacy, historical).metricScope, historical, '模板的默认月份不限制手动选月');
+    assert.equal(componentQueryDataset(legacy, undefined), legacy);
+    const constrained = semanticDataset(legacyCard, [metric], jan);
+    assert.equal(componentQueryDataset(constrained, feb).metricScope.end, jan.end, '显式范围不能被手动选月覆盖');
+    const plan = ({ board, lock, local, select = {}, global, card = pie }) => {
+      const w = { ...card, options: { ...card.options, lockedScope: lock } };
+      const datasets = resolveWidgetDatasets([w], [ds], () => 'sqlite', board);
+      const filters = global ? [{ id: 'f', field: 'region', kind: 'select', scope: 'global' }] : [];
+      const doc = { widgets: [w], datasets, filters, metricScope: board };
+      return planWidgetReads(doc, { f: global }, undefined, { [w.id]: { ...local, selections: select } }, {}, true)[0];
+    };
+    const rowsOf = async options => {
+      const p = plan(options);
+      return (await session.executeDataset(p.dataset, t, p.rows, p.filters)).rows.sort();
+    };
+    assert.deepEqual(await rowsOf({ local: jan }), [['北京', 11], ['天津', 4]]);
+    assert.deepEqual(await rowsOf({ local: feb }), [['北京', 16]]);
+    assert.notEqual(plan({ local: jan }).key, plan({ local: feb }).key);
+    assert.deepEqual(await rowsOf({}), [['北京', 27], ['天津', 4]]);
+    const limits = { board: jan, lock: fixed };
+    assert.deepEqual(await rowsOf(limits), [['北京', 10], ['天津', 4]]);
+    assert.deepEqual(await rowsOf({ ...limits, local: { ...jan, end: '2026-01-15' } }), [['北京', 2]]);
+    assert.deepEqual(await rowsOf({ ...limits, local: { ...feb, start: '2026-01-31' } }), [['北京', 8]]);
+    const before = requests;
+    assert.deepEqual(await rowsOf({ ...limits, local: feb }), []);
+    assert.deepEqual(await rowsOf({ board: jan, lock: feb }), []);
+    assert.equal(requests, before, '无交集不执行原查询');
+    for (const select of [{ region: ['范围外'] }, { supervisor: ['丙'] }, { store: ['C'] }, { region: ['北京'], store: ['B'] }]) {
+      assert.deepEqual(await rowsOf({ ...limits, select }), []);
+    }
+    assert.deepEqual(await rowsOf({ ...limits, select: { region: ['北京', '范围外'] } }), [['北京', 10]]);
+    assert.deepEqual(await rowsOf({ ...limits, global: '天津', select: { supervisor: ['甲'] } }), []);
+    assert.deepEqual(await rowsOf({ ...limits, select: { supervisor: ['甲'] } }), [['北京', 10]]);
+    assert.deepEqual(await rowsOf({ ...limits, select: { store: ['C'] }, card: { ...pie, type: 'kpi' } }), []);
+    const kpi = plan({ ...limits, card: { ...pie, type: 'kpi', options: { ...pie.options, kpi: { showComparison: true } } } });
+    assert.equal(comparisonDataset(kpi.dataset, 'year', kpi.dateLimit), undefined);
+    const invalid = plan({ local: jan }).dataset;
+    const broken = { ...invalid.compiledFrom, dataset: { ...ds, source: { kind: 'sql', sql: '' } } };
+    await assert.rejects(session.executeDataset({ ...invalid, compiledFrom: broken }, t), /没有可执行的 SQL/);
+  } finally {
+    db.close();
+  }
+  console.log('widget recompile and nested dashboard filters passed');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

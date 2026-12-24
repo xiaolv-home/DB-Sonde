@@ -94,7 +94,7 @@ export default function SqlWorkspace({ tab }: { tab: QueryTab; }) {
             className="btn sm"
             title={t("query.explainTitle")}
             onMouseDown={keepEditorFocus}
-            disabled={tab.running || tab.explaining || tab.savingEdits || !connected}
+            disabled={tab.running || tab.explaining || tab.savingEdits || resultDirty || !connected}
             onClick={() => void useApp.getState().explainTab(tab.id)}
           >
             {tab.explaining ? <Loader2 size={14} className="spin" /> : <Gauge size={14} />}

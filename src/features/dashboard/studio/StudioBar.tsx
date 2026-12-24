@@ -19,7 +19,8 @@ import { defaultMetricScope } from "../../metrics/queryPlan";
 import DateRangePicker from "../components/DateRangePicker";
 import type { DashboardDocument, DashboardDrillFilter, DashboardFilter, DashboardWidgetType } from "../domain";
 import type { DashboardFilterValues } from "../filtering";
-import { useFieldValues } from "../useFieldValues";
+import { dashboardChoices } from "../fieldOptions";
+import { useFieldValues, useFilterPreload } from "../useFieldValues";
 import { KIND_GROUPS, type WidgetKind } from "./catalog";
 import { FieldIcon } from "./Shelf";
 import { CommitInput, MenuItem, Pop, Seg, ValuePicker } from "../../../components/StudioKit";
@@ -167,7 +168,7 @@ export function TopBar(p: {
           {!p.preview && <MenuItem icon={<FileUp size={13} />} hint="JSON / 网页" onClick={() => { setMore(null); p.onImport(); }}>导入</MenuItem>}
           {!p.preview && <>
             <div className="st-pm-sep" />
-            <MenuItem icon={<Trash2 size={13} />} danger onClick={() => { setMore(null); p.onDelete(); }}>删除这个看板</MenuItem>
+            <MenuItem icon={<Trash2 size={13} />} danger disabled={p.saving} onClick={() => { setMore(null); p.onDelete(); }}>删除这个看板</MenuItem>
           </>}
         </Pop>
       )}
@@ -228,18 +229,18 @@ export function FilterRail(p: {
   return (
     <div className="st-filterrail">
       {p.document.metricScope ? (
-        <span className="st-rail-date" title="看板的数据日期:没固定日期的组件都跟着它">
+        <span className="st-rail-date" title="看板日期限制所有有日期字段的组件，固定日期也只能取交集">
           <CalendarRange size={14} />
           <DateRangePicker start={scope.start} end={scope.end} onChange={p.onScope} />
           {!p.preview && <button type="button" className="icon-btn" title="不按日期筛(看全部)" onClick={p.onClearScope}><X size={12} /></button>}
         </span>
       ) : (
-        <button type="button" className="st-chip st-rail-all" disabled={p.preview} title="现在不按日期筛。点一下按日期范围看" onClick={() => p.onScope(scope.start, scope.end)}>
+        <button type="button" className="st-chip st-rail-all" disabled={p.preview} title="当前看板不限日期，点击设置整个看板的日期范围" onClick={() => p.onScope(scope.start, scope.end)}>
           <CalendarRange size={13} /><span className="st-chip-value">全部日期</span>
         </button>
       )}
       {p.document.filters.map((filter) => (
-        <FilterChip key={filter.id} filter={filter} pool={pool} preview={p.preview} value={p.values[filter.id] ?? filter.defaultValue ?? ""}
+        <FilterChip key={filter.id} widgets={p.document.widgets} runtime={p.runtime} filter={filter} pool={pool} preview={p.preview} value={p.values[filter.id] ?? filter.defaultValue ?? ""}
           autoOpen={openId === filter.id} onOpened={() => setOpenId(null)}
           onChange={p.onChangeFilter} onRemove={() => p.onRemoveFilter(filter.id)} onValue={(v) => p.onValue(filter.id, v)} />
       ))}
@@ -280,8 +281,10 @@ export function FilterRail(p: {
   );
 }
 
-function FilterChip({ filter, pool, preview, value, autoOpen, onOpened, onChange, onRemove, onValue }: {
+function FilterChip({ filter, widgets, runtime, pool, preview, value, autoOpen, onOpened, onChange, onRemove, onValue }: {
   filter: DashboardFilter;
+  widgets: DashboardDocument["widgets"];
+  runtime: Record<string, DashboardRuntimeData>;
   pool: ReturnType<typeof dimensionPool>;
   preview: boolean;
   value: string;
@@ -296,16 +299,20 @@ function FilterChip({ filter, pool, preview, value, autoOpen, onOpened, onChange
   const entry = pool.find((f) => f.name === filter.field);
   const datasetId = entry?.datasetId ?? filter.datasetId;
   const fv = useFieldValues(datasetId, undefined, t);
+  const chip = useFilterPreload<HTMLButtonElement>(entry && filter.kind !== "text" ? [filter.field] : [], fv.load);
   const selected = filter.kind === "in" ? value.split(SOH).filter(Boolean) : value ? [value] : [];
   const summary = !selected.length ? "全部" : filter.kind === "text" ? `含「${value}」`
     : selected.length <= 2 ? selected.join("、") : `${selected[0]} 等 ${selected.length} 个`;
   const got = fv.valuesOf(filter.field);
+  const choices = useMemo(() => anchor && !got.values.length && (got.loading || got.failed)
+    ? dashboardChoices(widgets, runtime, datasetId, filter.field) : got.values,
+  [anchor, got, widgets, runtime, datasetId, filter.field]);
   const open = (el: HTMLElement) => { setAnchor(el); if (filter.kind !== "text") void fv.load(filter.field); };
   const isDefault = value === (filter.defaultValue ?? "");
 
   return (
     <>
-      <button type="button" ref={(el) => { if (autoOpen && el && !anchor) { open(el); onOpened(); } }}
+      <button type="button" ref={(el) => { chip.current = el; if (autoOpen && el && !anchor) { open(el); onOpened(); } }}
         className={`st-chip ${selected.length ? "active" : ""} ${anchor ? "on" : ""} ${entry ? "" : "orphan"}`}
         title={entry ? `${filter.title}:${summary}` : `看板里已经没有组件用「${filter.field}」了`}
         onClick={(e) => (anchor ? setAnchor(null) : open(e.currentTarget))}>
@@ -327,7 +334,7 @@ function FilterChip({ filter, pool, preview, value, autoOpen, onOpened, onChange
               <input className="st-input" autoFocus value={value} placeholder="输入要包含的文字" onChange={(e) => onValue(e.target.value)} />
             </div>
           ) : (
-            <ValuePicker options={got.values} selected={selected} loading={got.loading} truncated={got.truncated} multi={filter.kind === "in"}
+            <ValuePicker options={choices} selected={selected} loading={got.loading} truncated={got.truncated} multi={filter.kind === "in"}
               onChange={(next) => { onValue(filter.kind === "in" ? next.join(SOH) : next[0] ?? ""); if (filter.kind === "select") setAnchor(null); }} />
           )}
           {!preview && (

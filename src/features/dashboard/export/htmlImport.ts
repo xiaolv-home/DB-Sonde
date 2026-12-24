@@ -1,6 +1,6 @@
 import { nanoid } from "nanoid";
 import { DASHBOARD_SCHEMA_VERSION, normalizeDashboard, type DashboardDocument } from "../domain";
-import { defaultMetricScope } from "../../metrics/queryPlan";
+import { intersectDates } from "../dateWindow";
 
 /**
  * 把「导出网页」产出的自包含 HTML 还原成可继续编辑的看板文档。
@@ -13,7 +13,7 @@ import { defaultMetricScope } from "../../metrics/queryPlan";
  * 烘焙进去的那份数据不还原:它只是导出那一刻的快照,编辑时会重新查库。
  */
 export function parseDashboardHtml(html: string, fallbackTitle?: string): DashboardDocument | null {
-  const marker = "window.__DASH__=";
+  const marker = dashboardMarker;
   const start = html.indexOf(marker);
   if (start < 0) return null;
   const end = html.indexOf("</script>", start);
@@ -21,16 +21,16 @@ export function parseDashboardHtml(html: string, fallbackTitle?: string): Dashbo
   let json = html.slice(start + marker.length, end).trim();
   if (json.endsWith(";")) json = json.slice(0, -1);
 
-  let baked: { title?: string; description?: string; scope?: { start?: string; end?: string }; widgets?: { widget?: unknown }[] };
+  let baked: { title?: string; description?: string; scope?: { start?: string; end?: string }; filters?: DashboardDocument["filters"]; widgets?: { widget?: unknown }[] };
   try {
     baked = JSON.parse(json); // JSON.parse 原生认识导出时写入的 < 转义
   } catch {
     return null;
   }
-  const widgets = (baked.widgets ?? []).map((item) => item?.widget).filter(Boolean);
+  if (!Array.isArray(baked?.widgets)) return null;
+  const widgets = baked.widgets.map((item) => item?.widget).filter(Boolean);
   if (widgets.length === 0) return null;
 
-  const base = defaultMetricScope();
   return normalizeDashboard({
     schemaVersion: DASHBOARD_SCHEMA_VERSION,
     id: `dashboard-${nanoid(10)}`,
@@ -38,14 +38,18 @@ export function parseDashboardHtml(html: string, fallbackTitle?: string): Dashbo
     description: baked.description ?? "",
     status: "draft",
     revision: 1,
-    metricScope: { ...base, start: baked.scope?.start ?? base.start, end: baked.scope?.end ?? base.end },
+    metricScope: intersectDates(baked.scope),
     datasets: [],
     metrics: [],
-    filters: [],
+    filters: Array.isArray(baked.filters) ? baked.filters.filter(f =>
+      f && typeof f.id === "string" && typeof f.field === "string" && typeof f.datasetId === "string" &&
+      ["select", "text", "in"].includes(f.kind) && (f.defaultValue == null || typeof f.defaultValue === "string")
+    ) : [],
     widgets,
     updatedAt: new Date().toISOString(),
   });
 }
 
 /** 该文本看起来是不是 Sonde 导出的离线看板网页。 */
-export const isDashboardHtml = (text: string) => text.includes("window.__DASH__=");
+const dashboardMarker = "<script>window.__DASH__=";
+export const isDashboardHtml = (text: string) => text.includes(dashboardMarker);

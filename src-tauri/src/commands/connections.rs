@@ -56,6 +56,9 @@ pub async fn delete_connection(
 ) -> AppResult<()> {
     let _profile_lock = state.connection_changes.lock().await;
     let mut list = store::load_connections(&app)?;
+    if state.autocommit.read().await.get(&id) == Some(&false) {
+        return Err(AppError::msg("请先结束手动事务模式，再删除连接。"));
+    }
     if let Some(config) = list.iter().find(|c| c.id == id) { crate::credentials::remove(&app, config)?; }
     list.retain(|c| c.id != id);
     store::save_connections(&app, &list)?;

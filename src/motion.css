@@ -206,3 +206,19 @@ body.is-dragging * {
   :is(.ai-roles, .an-model-details):not([open]) > .disclosure-body { pointer-events: none; }
   :is(.ai-roles, .an-model-details) > .disclosure-body { min-height: 0; }
 }
+
+:root[data-reduce-motion="true"] {
+  --dur-1: 1ms;
+  --dur-2: 1ms;
+  --dur-3: 1ms;
+  --dur-panel: 0ms;
+}
+:root[data-reduce-motion="true"] *,
+:root[data-reduce-motion="true"] *::before,
+:root[data-reduce-motion="true"] *::after {
+  animation-duration: 1ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}

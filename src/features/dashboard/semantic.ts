@@ -1,5 +1,6 @@
 import type { Metric } from "../metrics/metricsStore";
 import { compileMetric, metricDateWhere, metricTimeColumn } from "../metrics/metricSql";
+import { intersectDates } from "./dateWindow";
 import { defaultMetricScope, planTemplates, planIsRatio, type QueryScope } from "../metrics/queryPlan";
 import { isSummaryWidget, type DashboardDataset, type DashboardDocument, type DashboardMetricAggregation, type DashboardMetricDefinition, type DashboardWidget } from "./domain";
 import type { DbKind } from "../../types";
@@ -32,6 +33,7 @@ export function semanticDataset(widget: DashboardWidget, metrics: Metric[], scop
     groupBy: groups,
     dimensionLabels: first?.dimensionLabels,
     metricScope: scope ?? defaultMetricScope(),
+    usesDefaultDates: !scope,
     fields: [
       ...dims.map((name) => ({ name, typeName: "", role: "dimension" as const })),
       ...selected.map((m) => ({ name: metricField(m), typeName: "", role: "measure" as const })),
@@ -178,18 +180,21 @@ export function semanticDefinitions(ds: DashboardDataset, metrics: Metric[]): Da
 /** Rebuild only presentation/query metadata; metric definitions remain in the center. */
 export function resolveSemanticDocument(doc: DashboardDocument, metrics: Metric[]): DashboardDocument {
   const semantic = doc.widgets.filter((w) => w.datasetId.startsWith("semantic:") && w.type !== "text" && w.type !== "container");
-  // 组件锁定数据范围时,用组件自己的日期覆盖全局,并把维度锁定值作为 IN 筛选烘进 scope。
+  // 组件固定日期和看板取交集，维度限制也始终同时生效。
   if (!semantic.length && !doc.datasets.some(d => d.metricIds) && !doc.metrics.some(m => m.datasetId.startsWith("semantic:"))) return doc;
   const datasets = semantic.map((w) => {
     const lock = w.options.lockedScope;
     if (!lock) return semanticDataset(w, metrics, doc.metricScope);
-    const base = doc.metricScope ?? defaultMetricScope();
+    const dates = intersectDates(doc.metricScope, lock);
     const sep = String.fromCharCode(1);
     const lockedFilters = Object.entries(lock.filters ?? {})
       .filter(([, values]) => values.length > 0)
       .map(([field, values]) => ({ field, kind: "in" as const, value: values.join(sep) }));
-    const scope = { ...base, start: lock.start ?? base.start, end: lock.end ?? base.end, filters: [...(base.filters ?? []), ...lockedFilters] };
-    return semanticDataset(w, metrics, scope);
+    const dataset = semanticDataset(w, metrics, dates && { ...doc.metricScope, ...dates });
+    if (dataset.metricScope && lockedFilters.length) {
+      dataset.metricScope = { ...dataset.metricScope, filters: [...(dataset.metricScope.filters ?? []), ...lockedFilters] };
+    }
+    return dataset;
   });
   const old = doc.datasets.filter((d) => !d.metricIds);
   return {

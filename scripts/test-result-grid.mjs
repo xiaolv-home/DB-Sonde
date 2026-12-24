@@ -39,6 +39,10 @@ assert.equal(m.parseInsertValue(" a ", false), " a ", "文本原样保留空格"
 assert.equal(m.coerceFilterValue("  ", true), "", "筛选框留空是空串,不是 NULL");
 assert.equal(m.coerceFilterValue("NULL", true), null);
 assert.equal(m.coerceFilterValue("3.5", true), 3.5);
+assert.equal(m.coerceFilterValue("1.00000000000000001", true), "1.00000000000000001");
+assert.equal(m.coerceFilterValue("1e-500", true), "1e-500");
+assert.equal(m.coerceFilterValue("1e20", true), "1e20");
+assert.equal(m.coerceFilterValue("NULL", false, false), "NULL");
 assert.equal(m.coerceFilterValue("3.5", false), "3.5");
 assert.equal(m.coerceFilterValue("9007199254740993", true), "9007199254740993", "按大整数 id 筛选也不能丢精度");
 assert.equal(m.shortFilterVal("x".repeat(40)), `${"x".repeat(10)} … ${"x".repeat(9)}`);

@@ -23,15 +23,17 @@ export interface ImportProps {
   schema?: string;
   initialTable?: string;
   onClose: () => void;
+  onWrite?: (table: string, completed: boolean) => void;
 }
 
-export function useDataImport({ connId, database, schema = "", initialTable, onClose }: ImportProps, onDismiss = onClose) {
+export function useDataImport({ connId, database, schema = "", initialTable, onClose, onWrite }: ImportProps, onDismiss = onClose) {
   const { t } = useI18n();
   const connection = useApp(s => s.meta[connId]);
   const kind = connection?.kind;
   const connName = useApp((s) => s.connections.find((c) => c.id === connId)?.name ?? connId);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const fileVersion = useRef(0);
+  const namedFile = useRef(0);
   const importingRef = useRef(false);
   const { askConfirm, confirmDialog } = useConfirm();
 
@@ -76,15 +78,12 @@ export function useDataImport({ connId, database, schema = "", initialTable, onC
         if (!alive) return;
         const onlyTables = list.filter((t) => t.kind === "table");
         setExistingTables(onlyTables);
-        if (initialTable && onlyTables.some((t) => t.name === initialTable)) {
-          setTargetTable(initialTable);
-        }
       })
       .catch(() => { if (alive) setError(t("import.guard.list")); });
     return () => {
       alive = false;
     };
-  }, [connId, database, schema, initialTable, connection, t]);
+  }, [connId, database, schema, connection, t]);
 
   useEffect(() => {
     setTargetColumns(null);
@@ -114,9 +113,10 @@ export function useDataImport({ connId, database, schema = "", initialTable, onC
         setSheets(parsed);
         const safeIdx = Math.min(sheetIdx, Math.max(0, parsed.length - 1));
         setSheetIdx(safeIdx);
-        if (mode === "create" && !initialTable) {
+        if (namedFile.current !== fileVersion.current && mode === "create") {
           setTargetTable(sanitizeIdentifier(parsed[safeIdx]?.name ?? fileName.replace(/\.[^.]+$/, ""), "imported_table"));
         }
+        namedFile.current = fileVersion.current;
       })
       .catch((e) => {
         if (alive) {
@@ -134,6 +134,11 @@ export function useDataImport({ connId, database, schema = "", initialTable, onC
   }, [rawBuffer, fileName, firstRowIsHeader]);
 
   const activeSheet = sheets[sheetIdx] ?? null;
+
+  // Replacement is an explicit choice for one source and one destination.
+  useEffect(() => {
+    setTruncateBeforeAppend(false);
+  }, [activeSheet, mode, targetKey, connection]);
 
   useEffect(() => {
     setMappings(activeSheet && (mode === "create" || existingCols?.length)
@@ -175,18 +180,19 @@ export function useDataImport({ connId, database, schema = "", initialTable, onC
     setMappings((prev) => prev.map((m, i) => (i === idx ? { ...m, ...patch } : m)));
   };
 
-  const engine = existingTables.find(table => table.name === targetTable)?.engine?.toLowerCase();
+  const target = existingTables.find(table => table.name === targetTable);
+  const engine = target?.engine?.toLowerCase();
   const replaceAllowed = supportsAtomicWrites(kind, connection?.manualTransactions, engine);
   const atomic = mode === "append" ? replaceAllowed : kind === "postgres" || kind === "sqlite";
   const replacing = replaceAllowed && truncateBeforeAppend && mode === "append";
   const canImport = !!connection && !!activeSheet && !parsing && !importing &&
-    (mode === "create" || (!!existingCols?.length && activeSheet.rows.length > 0)) && mappings.some(m => m.enabled);
+    (mode === "create" || (!!target && !!existingCols?.length && activeSheet.rows.length > 0)) && mappings.some(m => m.enabled);
 
   const runImport = async () => {
     if (!canImport || !activeSheet || importingRef.current) return;
     setError(null);
-    const cleanTable = targetTable.trim();
-    if (!cleanTable) {
+    const cleanTable = mode === "create" ? targetTable.trim() : targetTable;
+    if (!cleanTable.trim()) {
       setError(t("import.guard.tableName"));
       return;
     }
@@ -218,7 +224,13 @@ export function useDataImport({ connId, database, schema = "", initialTable, onC
         t("import.guard.clearAction"),
       ))) return;
       if (useApp.getState().meta[connId] !== connection) throw new Error(t("import.guard.changed"));
-      await api.runStatements(connId, database, statements);
+      try {
+        await api.runStatements(connId, database, statements);
+      } catch (error) {
+        if (!atomic) onWrite?.(cleanTable, false);
+        throw error;
+      }
+      onWrite?.(cleanTable, true);
       const treeTargetKey = schema && schema !== "main" ? schemaKey(connId, database, schema) : dbKey(connId, database);
       void useApp.getState().refreshNode(treeTargetKey, { silent: true });
       void useApp.getState().loadCatalog(connId, database, true);

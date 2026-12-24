@@ -1,6 +1,6 @@
 import { useContext, useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import GridWindowEnabled from "./GridWindowContext";
+import GridWindowEnabled, { useGridVisible } from "./GridWindowContext";
 import { EMPTY_WINDOW, gridWindow, windowIndices, type GridWindow } from "./gridWindow";
 import { ROW_H, type Pos } from "./resultGridModel";
 
@@ -15,11 +15,12 @@ export function useViewportRange(
   container: RefObject<HTMLDivElement | null>, rowCount: number, rowHeight: number, offsets = NO_COLUMNS,
 ) {
   const enabled = useContext(GridWindowEnabled);
+  const visible = useGridVisible();
   const [range, setRange] = useState(EMPTY_WINDOW);
 
   useLayoutEffect(() => {
     const el = container.current;
-    if (!el || !enabled) return;
+    if (!el || !enabled || !visible) return;
     const read = () => {
       const { clientWidth, clientHeight } = el;
       // display:none 时浏览器报告 0。保留最后的范围,切回时首帧即可显示原来的单元格。
@@ -43,15 +44,15 @@ export function useViewportRange(
       observer.disconnect();
       el.removeEventListener("scroll", sync);
     };
-  }, [container, rowCount, rowHeight, offsets, enabled]);
+  }, [container, rowCount, rowHeight, offsets, enabled, visible]);
 
   return enabled ? range : EMPTY_WINDOW;
 }
 
 export function useGridWindow(
-  container: RefObject<HTMLDivElement | null>, rowCount: number, offsets: number[], editing: Pos | null,
+  container: RefObject<HTMLDivElement | null>, rowCount: number, offsets: number[], editing: Pos | null, rowHeight = ROW_H,
 ) {
-  const { rowStart, rowEnd, colStart, colEnd } = useViewportRange(container, rowCount, ROW_H, offsets);
+  const { rowStart, rowEnd, colStart, colEnd } = useViewportRange(container, rowCount, rowHeight, offsets);
   const rows = useMemo(() => windowIndices(rowStart, rowEnd, rowCount, editing?.r),
     [rowStart, rowEnd, rowCount, editing?.r]);
   const columns = useMemo(() => {

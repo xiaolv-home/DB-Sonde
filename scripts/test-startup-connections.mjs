@@ -19,6 +19,7 @@ try {
         if (!args.importer.endsWith(join('components', 'QueryPanel.tsx'))) return;
         if (args.path === 'react') return { path: 'hooks', namespace: 'startup-fixture' };
         if (args.path === '../store/appStore') return { path: 'store', namespace: 'startup-fixture' };
+        if (args.path === './GridWindowContext') return;
         if (args.path.startsWith('.')) return { path: 'child', namespace: 'startup-fixture' };
       });
       b.onLoad({ filter: /.*/, namespace: 'startup-fixture' }, args => ({

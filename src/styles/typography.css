@@ -1,0 +1,31 @@
+/* Fixed design sizes share a single additive adjustment. Keep authored sizes,
+   line heights, icons and the monitor's existing zoom independent of this scale. */
+:root {
+  --ui-adjust: 1px;
+  --data-size: 14px;
+  --sql-size: 17.5px;
+  --fs-8-5: calc(8.5px + var(--ui-adjust));
+  --fs-10: calc(10px + var(--ui-adjust));
+  --fs-10-5: calc(10.5px + var(--ui-adjust));
+  --fs-11: calc(11px + var(--ui-adjust));
+  --fs-11-5: calc(11.5px + var(--ui-adjust));
+  --fs-12: calc(12px + var(--ui-adjust));
+  --fs-12-5: calc(12.5px + var(--ui-adjust));
+  --fs-13: calc(13px + var(--ui-adjust));
+  --fs-13-5: calc(13.5px + var(--ui-adjust));
+  --fs-14: calc(14px + var(--ui-adjust));
+  --fs-14-5: calc(14.5px + var(--ui-adjust));
+  --fs-15: calc(15px + var(--ui-adjust));
+  --fs-15-5: calc(15.5px + var(--ui-adjust));
+  --fs-16: calc(16px + var(--ui-adjust));
+  --fs-17: calc(17px + var(--ui-adjust));
+  --fs-20: calc(20px + var(--ui-adjust));
+  --fs-21: calc(21px + var(--ui-adjust));
+  --fs-22: calc(22px + var(--ui-adjust));
+  --fs-24: calc(24px + var(--ui-adjust));
+  --fs-29: calc(29px + var(--ui-adjust));
+  --fs-34: calc(34px + var(--ui-adjust));
+}
+
+:root[data-sql-font="system"] :is(.sql-editor, .pref-preview) { --editor-font: ui-monospace, monospace; }
+:root[data-sql-font="menlo"] :is(.sql-editor, .pref-preview) { --editor-font: Menlo, Consolas, monospace; }

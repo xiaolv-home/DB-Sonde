@@ -81,7 +81,7 @@ export function restoreWorkspace(raw: string | null, savedQueries: SavedQuery[])
         case "query": {
           const saved = savedQueries.find(q => q.id === item.savedId);
           if (item.savedId && !saved) continue;
-          tabs.push({ ...base, kind: "query", savedId: saved?.id, readOnly: item.readOnly === true, sql: saved?.sql ?? "", running: false,
+          tabs.push({ ...base, kind: "query", savedId: saved?.id, readOnly: item.readOnly === true || saved?.readOnly === true, sql: saved?.sql ?? "", running: false,
             executions: [], activeExecutionIndex: 0, resultHeight: Number.isFinite(item.resultHeight) ? Math.max(RESULT_MIN_HEIGHT, item.resultHeight) : undefined, view: item.view === "chart" ? "chart" : "grid" });
           break;
         }

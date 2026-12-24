@@ -21,7 +21,7 @@
 }
 .ti-bar-title strong,
 .ti-bar-title .muted { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ti-bar-title strong { font-size: 15px; line-height: 1.2; font-weight: 640; }
+.ti-bar-title strong { font-size: var(--fs-15); line-height: 1.2; font-weight: 640; }
 .ti-bar-title .muted { font-size: var(--size-meta); line-height: 1.2; }
 .ti-bar-tabs {
   display: flex;
@@ -58,7 +58,7 @@
 .ti-bar-stats {
   flex: 0 0 auto;
   color: var(--text-3);
-  font-size: 13px;
+  font-size: var(--fs-13);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   cursor: help;
@@ -92,7 +92,7 @@
 .ti-header .table-title-icon { flex: 0 0 28px; height: 28px; border-radius: var(--radius-sm); }
 .ti-title { display: grid; min-width: 0; line-height: 1.25; gap: 2px; }
 .ti-title strong, .ti-title .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ti-title strong { font-size: 15px; font-weight: 640; }
+.ti-title strong { font-size: var(--fs-15); font-weight: 640; }
 .ti-title .muted { font-size: var(--size-meta); font-variant-numeric: tabular-nums; }
 .object-refresh-error {
   flex: none;
@@ -120,13 +120,13 @@
   background: var(--surface-2);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 15px;
+  font-size: var(--fs-15);
   white-space: nowrap;
 }
 .ti-chip b {
   color: var(--text-3);
   font-weight: 600;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   text-transform: uppercase;
   letter-spacing: 0.4px;
 }

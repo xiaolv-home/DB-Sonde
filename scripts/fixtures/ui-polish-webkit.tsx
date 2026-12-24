@@ -14,6 +14,13 @@ import ElapsedTime from '../../src/components/ElapsedTime';
 import QueryPanel from '../../src/components/QueryPanel';
 import type { QueryTab } from '../../src/store/appTypes';
 import App from '../../src/App';
+import { checkCanvas } from './canvas-webkit';
+import { checkFiles } from './files-webkit';
+import { checkDashboardEdits } from './dashboard-edits-webkit';
+import { checkDatasets } from './dataset-webkit';
+import { checkSettings } from './settings-webkit';
+import { checkQueryViewport, checkTableRaces, checkTableViewport } from './grid-viewport-webkit';
+import { checkEdits, checkImport, checkPreviewEdits, checkConnectionsAndMetrics, checkHistoryRestore } from './editing-webkit';
 import { checkObjectBrowser } from './object-browser-webkit';
 import { api } from '../../src/lib/api';
 import { applyTheme } from '../../src/store/themes';
@@ -231,12 +238,13 @@ function AssetsFixture() {
   check(JSON.stringify(saved) === JSON.stringify([[{row:0,column:1,oldValue:'old',newValue:'first\nsecond'}]]),
     'paste must preserve a quoted line break in one cell');
   tests.push('grid: blur ends drag, keyboard selection clears, paste preserves multiline cells and rejects partial writes');
+  await checkEdits(root, result, tests);
   const profile = {id:'fixture', name:'Development', kind:'mysql', host:'fixture.invalid', port:3306, username:'fixture'} as const;
   api.listColumns = async () => [{name:'id',dataType:'INT',nullable:false,isPrimaryKey:true}, {name:'content',dataType:'TEXT',nullable:true,isPrimaryKey:false}];
   api.runQuery = async () => result;
   useApp.setState({
     init: async () => {}, connectionsReady:true, connections:[profile], sidebarWidth:200,
-    meta:{fixture:{id:'fixture',kind:'mysql',serverVersion:'QA',currentDatabase:'demo',hasSchemas:false,hasMultipleDatabases:true}},
+    meta:{fixture:{id:'fixture',kind:'mysql',serverVersion:'QA',currentDatabase:'demo',hasSchemas:false,hasMultipleDatabases:true,manualTransactions:true}},
     tabs:[{...tab,id:'chrome-short',title:'order_items'},{...tab,id:'chrome-table',title:'customer_order_monthly_summary'}], activeTabId:'chrome-table',
     dialogOpen:false, passwordPromptId:undefined, dirtyTabs:{}, rootKeys:[], nodes:{},
   });
@@ -245,6 +253,7 @@ function AssetsFixture() {
   const actions = [...document.querySelectorAll<HTMLButtonElement>('.data-transfer button')];
   const toolbar = document.querySelector<HTMLElement>('.data-toolbar')!;
   check(actions.length === 3, 'table actions did not mount');
+  await checkImport(actions[0], tests);
   const shortTitle = document.querySelector<HTMLElement>('#open-tab-chrome-short .qt-title')!;
   check(shortTitle.scrollWidth <= shortTitle.clientWidth, 'short tab titles must fit without ellipsis');
   for (const theme of ['light', 'dark', 'paper'] as const) {
@@ -419,10 +428,11 @@ function AssetsFixture() {
   check(metadata.getAnimations().length === 1 && !reloaded.getAnimations().length, 'animate metadata only, not the grid');
   find('.ti-bar-tabs button:first-child').click(); await sleep(80);
   check(reloaded.scrollTop===580,'returning from metadata lost grid position');
+  await checkTableViewport(largeResult, initialWidth + 36);
   api.runQuery = async () => ({...largeResult, columns:[...columns].reverse()});
   find('.ti-bar .icon-btn').click(); await sleep(120);
-  check(find('.gh-cell').offsetWidth===initialWidth && find('.grid').scrollTop===0,'schema change reused old layout');
-  tests.push('table: hover delay, resize, retry hit target, stable viewport, safe schema change');
+  check(find('.gh-cell').offsetWidth===initialWidth && find('.grid').scrollTop===0 && find('.grid').scrollLeft===0,'schema change reused old layout');
+  tests.push('table: viewport survives refresh, sort, filter and page size changes, resets for changed columns');
 
   const currentGrid = () => [...document.querySelectorAll<HTMLElement>('.grid')].find(el=>el.clientHeight>0)!;
   const staleGrid = currentGrid();
@@ -440,6 +450,8 @@ function AssetsFixture() {
   check(!staleGrid.isConnected && currentGrid().scrollTop===1450 && currentGrid().scrollLeft===450,
     'background refresh reset the hidden viewport');
   tests.push('tabs: a refresh finishing offscreen restores both axes');
+  await checkTableRaces({ ...largeResult, columns: [...columns].reverse() });
+  tests.push('tabs: rapid sorts, filters, hidden replies, stale pages and retry');
 
   // A wide, tall query result exercises real tabs and the shared grid, without opening a database.
   const wide = {...result, columns:Array.from({length:96},(_,c)=>({name:'c'+c,typeName:'INT'})),
@@ -570,14 +582,22 @@ function AssetsFixture() {
   objectList.scrollTop = 0;
   await expectObject(listRect.y + 47, 'order_00000');
   objectList.scrollTop=360;
+  await expectObject(listRect.y + 47, 'order_00012');
+  objectList.scrollLeft=96;
+  await nextPaint();
   let rejectRefresh!: (error: Error) => void;
   api.listTables = () => new Promise((_,reject) => { rejectRefresh = reject; });
-  find('.database-browser .ti-header button:last-child').click(); await sleep(180);
-  check(objectList.getAttribute('aria-busy')==='true' && objectTable.isConnected && objectList.scrollTop===360,
-    'pending request blanked the object list or reset scroll');
+  find('.database-browser .ti-header button:last-child').click();
+  await waitForFrame(() => objectList.getAttribute('aria-busy')==='true' && !!rejectRefresh,
+    () => 'object refresh never started');
+  await sleep(180);
+  check(objectTable.isConnected && objectList.scrollTop===360 && objectList.scrollLeft===96,
+    'pending refresh lost list or scroll: ' + [objectTable.isConnected,objectList.scrollTop,objectList.scrollLeft]);
   rejectRefresh(Error('offline')); await sleep(90);
   check(objectTable.isConnected && find('.object-refresh-error').textContent?.includes('offline'),
     'failed object refresh must keep last snapshot and show an error');
+  check(objectList.scrollTop===360 && objectList.scrollLeft===96, 'failed refresh moved the object list');
+  await expectObject(objectList.getBoundingClientRect().top + 47, 'order_00012');
   tests.push('browser: slow and failed refresh keep the object list mounted');
   api.runQuery = async () => result;
 
@@ -602,6 +622,9 @@ function AssetsFixture() {
 
   await checkObjectBrowser(dbTab, tests);
 
+  await checkQueryViewport(largeResult);
+  // Release the prior query workspace before finding the next editor.
+  flushSync(() => root.render(null));
   const sqlTab: QueryTab = {
     id:'sql-visual', kind:'query', connId:'fixture', connName:'Development', title:'SQL fixture',
     database:'demo', sql:'SELECT id, content FROM items;\nSELECT COUNT(*) FROM items;',
@@ -637,10 +660,10 @@ function AssetsFixture() {
   await sleep(25);
   setMotion('system');
   check(resultsPane.offsetHeight === openHeight && !resultsPane.getAnimations().length, 'reduced motion must skip folding');
-  tests.push('results: reversible collapse, wrapping toolbar and reduced motion');
+  tests.push('results: per-query viewport, reversible collapse, wrapping toolbar and reduced motion');
   const dimensions = [getComputedStyle(editor).fontSize, getComputedStyle(content).paddingTop,
     getComputedStyle(content.querySelector('.cm-line')!).paddingLeft];
-  check(dimensions.join(' ') === '16.5px 10px 8px', 'SQL editor geometry changed: ' + dimensions.join(' '));
+  check(dimensions.join(' ') === '17.5px 10px 8px', 'SQL editor geometry changed: ' + dimensions.join(' '));
   // The panel must subscribe to the live tab. A snapshot prop misses reconfiguration on each keystroke.
   editorView.focus();
   editorView.dispatch({selection: EditorSelection.single(editorView.state.doc.length)});
@@ -743,5 +766,20 @@ function AssetsFixture() {
   check(!sqlMenu.isConnected && menuStyle(menu) === sqlMenuStyle && getComputedStyle(menu).animationName === 'none',
     'SQL and grid context menus must share layout, borders, colors and immediate feedback');
   tests.push('SQL menus: consistent editor and result actions, inset from viewport edges');
+  flushSync(() => root.render(null));
+  const data = { ...result, rows: Array.from({ length: 120 }, (_, i) => [i, null]) };
+  const settingsTab = { ...sqlTab, result: data, executions: [{ sql: sqlTab.sql, result: data }] };
+  useApp.setState({tabs:[settingsTab],activeTabId:settingsTab.id, language:"zh-CN",resultCollapsed:false,resultHeight:310});
+  root.render(<App/>);
+  await sleep(350);
+  await checkSettings(tests);
+  flushSync(() => root.render(null));
+  await checkDatasets(root, result, tests);
+  await checkDashboardEdits(root, tests);
+  await checkFiles(root, tests);
+  await checkPreviewEdits(root, result, tests);
+  await checkConnectionsAndMetrics(root, tests);
+  await checkHistoryRestore(root, tests);
+  await checkCanvas(root, tests);
   send({tests});
 })().catch(error=>send({error:String(error)}));

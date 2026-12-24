@@ -8,7 +8,7 @@
   background: var(--surface);
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   padding: 1px 5px;
   outline: none;
 }
@@ -95,14 +95,14 @@
 .workspace-pane { flex: 1; min-width: 0; min-height: 0; flex-direction: column; }
 .qtab .tab-unsaved { position: absolute; right: 2px; top: calc(50% - 2.5px); width: 5px; height: 5px; border-radius: 50%; background: var(--amber); }
 
-.el-row .tab-unsaved { color: var(--amber); font-size: 10px; }
+.el-row .tab-unsaved { color: var(--amber); font-size: var(--fs-10); }
 
 /* 侧栏文件行里的内联改名输入框 */
 .sq-rename {
   flex: 1;
   min-width: 0;
   width: auto;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 
 /* 恢复的标签页还没连上库。居中一张卡片:是什么、在哪、为什么没连、点这里。 */
@@ -139,13 +139,13 @@
 }
 .disconnected-card h3 {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--fs-16);
   font-weight: 650;
   color: var(--text);
   word-break: break-all;
 }
-.disconnected-where { margin: 0; font-size: 13px; color: var(--text-2); }
-.disconnected-why { margin: 8px 0 14px; font-size: 12.5px; line-height: 1.6; color: var(--text-3); }
+.disconnected-where { margin: 0; font-size: var(--fs-13); color: var(--text-2); }
+.disconnected-why { margin: 8px 0 14px; font-size: var(--fs-12-5); line-height: 1.6; color: var(--text-3); }
 .disconnected-card .btn { min-width: 140px; justify-content: center; }
 
 /* Opening is local to the content pane. A quick connection never shows a spinner;
@@ -158,8 +158,8 @@
 .workspace-opening-message { display: flex; flex-direction: column; align-items: center; gap: 14px; max-width: 360px; padding: 24px; text-align: center; color: var(--text-3); opacity: 1; transition: opacity var(--dur-2) var(--ease); }
 .workspace-opening-cover.waiting .workspace-opening-message { opacity: 0; }
 .workspace-opening-message > svg { color: var(--text-2); margin-bottom: 4px; }
-.workspace-opening-message strong { font-size: 14px; font-weight: 500; color: var(--text-2); }
-.workspace-opening-message span { font-size: 12px; overflow-wrap: anywhere; }
+.workspace-opening-message strong { font-size: var(--fs-14); font-weight: 500; color: var(--text-2); }
+.workspace-opening-message span { font-size: var(--fs-12); overflow-wrap: anywhere; }
 .workspace-opening-line { width: 56px; height: 2px; margin-top: 4px; background: var(--accent-border); }
 @media (prefers-reduced-motion: reduce) {
   .workspace-opening-page, .workspace-opening-cover, .workspace-opening-message { transition: none; }

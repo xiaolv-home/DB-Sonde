@@ -9,11 +9,15 @@ try {
   const bundle = join(dir, 'tests.cjs');
   buildSync({ stdin: { contents: [
     'lib/queryResultView', 'lib/queryExecution', 'lib/tableEditing', 'lib/clipboard', 'lib/workspaceSession',
-  ].map(path => `export * from './src/${path}';`).join('\n') + "\nexport { useApp } from './src/store/appStore'; export { api } from './src/lib/api';", resolveDir: resolve('.'), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: bundle, logLevel: 'silent' });
+  ].map(path => `export * from './src/${path}';`).join('\n') + "\nexport { useApp } from './src/store/appStore'; export { api } from './src/lib/api'; export { updatePreferences } from './src/store/preferences'; export { loadQueryHistory } from './src/lib/queryHistory';", resolveDir: resolve('.'), loader: 'ts' }, bundle: true, platform: 'node', format: 'cjs', outfile: bundle, logLevel: 'silent' });
   const storage = new Map();
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: key => storage.get(key) ?? null, setItem: (key,value) => storage.set(key,value) } });
   const m = createRequire(import.meta.url)(bundle);
   const result = { columns: [{name:'id',typeName:'BIGINT'},{name:'name',typeName:'TEXT'}], rows:[['9007199254740993','B'],['9007199254740992','A'],[null,'C']], elapsedMs:5, truncated:false };
+  const prices = { columns:[{name:'amount',typeName:'DECIMAL'}], rows:[['1.000000000000000010'],['1'],[null]] };
+  const exactFilter = [{column:'amount',op:'=',value:'1.00000000000000001'}];
+  assert.deepEqual(m.applySortFilter(prices,null,exactFilter).rows,[prices.rows[0]]);
+  assert.deepEqual(m.applySortFilter({...prices,columns:[{name:'amount',typeName:'TEXT'}]},null,exactFilter).rows,[]);
   const sorted = m.applySortFilter(result, {column:'id',dir:'asc'}, []);
   assert.deepEqual(sorted.rows.map(row=>row[0]), ['9007199254740992','9007199254740993',null]);
   assert.deepEqual(m.applySortFilter(result,{column:'id',dir:'desc'},[]).rows.map(row=>row[0]), ['9007199254740993','9007199254740992',null]);
@@ -24,6 +28,8 @@ try {
   assert.equal(m.compareCells('1.00','1e0'),0);
   assert.equal(m.eqCells('9007199254740993',9007199254740992),false);
   assert.equal(m.eqCells('001','1'),false,'text identity is preserved');
+  assert.equal(m.matchFilter({name:'北京A店'},'like','北京a'),true);
+  assert.equal(m.matchFilter({name:'北京A店'},'like',{name:'天津B店'}),false);
   assert.equal(m.matchFilter(10,'>',null),false);
   assert.equal(m.matchFilter(null,'<>','x'),false);
   assert.equal(m.matchFilter('x','<>',null),true);
@@ -106,6 +112,12 @@ try {
   assert.equal(app.getState().tabs[0].result,undefined,'a late response cannot publish rows from the old connection');
   assert.equal(app.getState().tabs[0].running,false);
   reset([{...q,sql:'SELECT 1'}]);pending=[];calls=[];
+  app.getState().setTabDirty('q',true);
+  const blockedPlan = app.getState().explainTab('q');
+  assert.equal(calls.length,0,'EXPLAIN must not unmount pending grid edits');
+  await blockedPlan;
+  assert.equal(app.getState().tabs[0].view,'grid');
+  app.getState().setTabDirty('q',false);
   const explaining=app.getState().explainTab('q');
   await app.getState().runTab('q');
   app.getState().setTabDatabase('q','different');
@@ -297,7 +309,75 @@ try {
     await app.getState().stopTab('q');
     assert(toasts.some(t=>t.kind==='warn'&&/仍在执行/.test(t.text)));
     pendingRun[0].resolve(result);await run2;
+
+    reset(); pendingRun=[];runCalls=[];toasts.length=0;
+    app.setState({showToast:t=>toasts.push(t)});
+    const cancellation=deferred();
+    m.api.cancelQuery=()=>cancellation.promise;
+    const script=app.getState().runTab('q');
+    pendingRun[0].resolve(result);await tick();
+    app.getState().selectExecution('q',0);
+    const stop=app.getState().stopTab('q');
+    const stopped=app.getState().tabs[0];
+    assert.equal(stopped.activeExecutionIndex,0,'stopping preserves the manually selected result');
+    assert.equal(stopped.executions[1].error,'已停止');
+    assert.strictEqual(stopped.result,result);
+    const newer=app.getState().runTab('q');
+    cancellation.resolve(true);await stop;
+    assert.equal(toasts.length,0,'late cancellation must not claim a newer script has stopped');
+    pendingRun[1].resolve(result);await script;
+    pendingRun[2].resolve(result);await tick();
+    pendingRun[3].resolve(second);await newer;
+    assert.strictEqual(app.getState().tabs[0].result,second);
+
+    reset([{...q,readOnly:true}]);toasts.length=0;
+    app.setState({showToast:t=>toasts.push(t)});
+    const read=deferred();
+    m.api.runReadOnlyQuery=()=>read.promise;
+    const readRun=app.getState().runTab('q');
+    await app.getState().stopTab('q');
+    assert(toasts.some(t=>t.kind==='warn' && /仍在执行/.test(t.text)),'local stop must not imply server cancellation');
+    read.resolve(result);await readRun;
   }
 
+  // Preferences must affect the actual execution path, including a settings change mid-flight.
+  reset([{ ...q, sql: 'SELECT 812345' }]);
+  const priorHistory = await m.loadQueryHistory();
+  assert(m.updatePreferences({ history: 'off', queryLimit: 5000 }));
+  const limited = deferred();
+  let limit;
+  m.api.runQuery = async (_id, _db, _sql, max) => { limit = max; return limited.promise; };
+  const limitedRun = app.getState().runTab('q');
+  assert(m.updatePreferences({ history: 'all' }));
+  limited.resolve(result);
+  await limitedRun;
+  assert.equal(limit, 5000);
+  assert.deepEqual(await m.loadQueryHistory(), priorHistory, 'enabling history must not capture earlier queries');
+  assert(m.updatePreferences({ history: 'success' }));
+  m.api.runQuery = async () => { throw Error('failed query'); };
+  await app.getState().runTab('q');
+  assert.deepEqual(await m.loadQueryHistory(), priorHistory);
+  m.api.runQuery = async () => result;
+  await app.getState().runTab('q');
+  assert.equal((await m.loadQueryHistory())[0].sql, 'SELECT 812345');
+  reset([{ ...q, readOnly: true, sql: 'SELECT 42' }]);
+  m.api.runReadOnlyQuery = async (_id, _db, _sql, max) => { limit = max; return result; };
+  await app.getState().runTab('q');
+  assert.equal(limit, 5000, 'read-only queries respect the lower preference');
+  assert(m.updatePreferences({ queryLimit: 100000 }));
+  await app.getState().runTab('q');
+  assert.equal(limit, 10000, 'a preference cannot raise the read-only safety limit');
+  app.getState().saveTab('q','read-only script');
+  const saved = app.getState().savedQueries[0];
+  app.getState().closeTab('q',true);
+  app.getState().openSavedQuery(saved.id);
+  const reopened = app.getState().tabs[0];
+  assert.equal(reopened.readOnly,true,'reopening a saved read-only query must preserve its mode');
+  limit=0;
+  await app.getState().runTab(reopened.id);
+  assert.equal(limit,10000,'reopened script still executes through the read-only API');
+  const snapshot=m.workspaceSnapshot(app.getState());
+  delete snapshot.tabs[0].readOnly;
+  assert.equal(m.restoreWorkspace(JSON.stringify(snapshot),[saved]).tabs[0].readOnly,true);
   console.log('Query workspace checks passed: precise sort/filter, per-result identity, refresh reconciliation, original execution context, late response isolation, manual result selection, save ownership and duplicate guards, preview delimiters, explicit resize target, clipboard failures, cell edit parsing.');
 } finally { rmSync(dir,{recursive:true,force:true}); }

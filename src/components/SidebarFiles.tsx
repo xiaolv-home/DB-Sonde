@@ -1,5 +1,7 @@
-import { renameScript } from "../lib/scriptWrites";
-import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { useConfirm } from "./useConfirm";
+import { withScriptLock } from "../lib/scriptWrites";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Plus, SquarePen, Trash2, FileCode2, Globe, Code2, FolderOpen, History } from "lucide-react";
 import { useApp } from "../store/appStore";
 import { api, type PyFile } from "../lib/api";
@@ -11,6 +13,9 @@ import { dashboardRepository } from "../features/dashboard/repository";
 /** Files: saved SQL scripts + Python scripts (backed by the workspace dir). */
 export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => void }) {
   const { t } = useI18n();
+  const { askConfirm, confirmDialog } = useConfirm();
+  const confirmRemove = (name: string) =>
+    askConfirm(t("files.panel.confirmRemove", { name }), t("action.delete"), t("action.delete"));
   const savedQueries = useApp((s) => s.savedQueries);
   const [pyFiles, setPyFiles] = useState<PyFile[]>([]);
   const [pyDir, setPyDir] = useState("");
@@ -19,15 +24,30 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
   const listFailed = useCallback((error: unknown) => {
     showToast({ kind: "warn", text: t("files.panel.loadFailed", { reason: String(error) }) });
   }, [t, showToast]);
-  const refreshPy = useCallback(() => api.pyListFiles().then(setPyFiles).catch(listFailed), [listFailed]);
-  const refreshBoards = useCallback(() => api.workspaceListFiles("html").then(setBoardFiles).catch(listFailed), [listFailed]);
+  const requests = useRef({ py: 0, html: 0 });
+  const refresh = useCallback(async (type: "py" | "html") => {
+    const request = ++requests.current[type];
+    try {
+      const files = await (type === "py" ? api.pyListFiles() : api.workspaceListFiles("html"));
+      if (requests.current[type] === request) (type === "py" ? setPyFiles : setBoardFiles)(files);
+    } catch (error) {
+      if (requests.current[type] === request) listFailed(error);
+    }
+  }, [listFailed]);
+  const refreshPy = useCallback(() => refresh("py"), [refresh]);
+  const refreshBoards = useCallback(() => refresh("html"), [refresh]);
   useEffect(() => {
     void refreshPy();
     void refreshBoards();
     api.pyWorkspaceDir().then(setPyDir).catch(listFailed);
+    window.addEventListener("sonde:workspace-html", refreshBoards);
+    return () => window.removeEventListener("sonde:workspace-html", refreshBoards);
   }, [refreshPy, refreshBoards, listFailed]);
   /** 点导出的看板网页 → 从里面还原成新草稿并打开编辑(数据会重新查库)。 */
+  const opening = useRef(new Set<string>());
   const openBoard = async (file: PyFile) => {
+    if (opening.current.has(file.path)) return;
+    opening.current.add(file.path);
     try {
       const html = await api.pyReadFile(file.path);
       const doc = parseDashboardHtml(html, file.name.replace(/\.html?$/i, ""));
@@ -37,18 +57,32 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
       useApp.getState().showToast({ kind: "success", text: t("files.panel.restored", { file: file.name }) });
     } catch (e) {
       useApp.getState().showToast({ kind: "error", text: t("files.panel.openFailed", { reason: String(e) }) });
+    } finally {
+      opening.current.delete(file.path);
     }
   };
-  const deleteBoard = async (path: string) => {
-    /* 删不掉要说话。原来是 .catch(() => {}) —— 紧接着 refresh 把文件又读回来,
-       用户看到的是"点了删除,它闪一下又回来了",没有任何解释。
-       这个文件里新建、打开都会弹错误提示,唯独删除不吭声。 */
-    try {
-      await api.pyDeleteFile(path);
-    } catch (e) {
-      useApp.getState().showToast({ kind: "error", text: t("files.panel.deleteFailed", { reason: String(e) }) });
+  const deleteQuery = async (query: typeof savedQueries[number]) => {
+    if (!await confirmRemove(query.name)) return;
+    const state = useApp.getState();
+    if (state.savedQueries.find(item => item.id === query.id) !== query) {
+      showToast({ kind: "warn", text: t("files.panel.changed") });
+      return;
     }
-    void refreshBoards();
+    state.deleteSavedQuery(query.id);
+  };
+  const deleteFile = async ({ name, path }: PyFile, type: "py" | "html") => {
+    const inUse = () => {
+      if (type !== "py" || !useApp.getState().tabs.some(tab => tab.kind === "python" && tab.path === path)) return false;
+      showToast({ kind: "warn", text: t("python.closeBeforeDelete") });
+      return true;
+    };
+    if (inUse() || !await confirmRemove(name) || inUse()) return;
+    try {
+      await withScriptLock(path, () => api.pyDeleteFile(path), t("python.fileBusy"));
+    } catch (error) {
+      showToast({ kind: "error", text: t("files.panel.deleteFailed", { reason: String(error) }) });
+    }
+    void refresh(type);
   };
   const newPy = async () => {
     try {
@@ -58,19 +92,6 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
     } catch (e) {
       useApp.getState().showToast({ kind: "error", text: String(e) });
     }
-  };
-  const deletePy = async (path: string) => {
-    const state = useApp.getState();
-    if (state.tabs.some(tab => tab.kind === "python" && tab.path === path)) {
-      state.showToast({ kind: "warn", text: t("python.closeBeforeDelete") });
-      return;
-    }
-    try {
-      await api.pyDeleteFile(path);
-    } catch (e) {
-      useApp.getState().showToast({ kind: "error", text: t("files.panel.deleteFailed", { reason: String(e) }) });
-    }
-    void refreshPy();
   };
   const [renaming, setRenaming] = useState<{ path: string; value: string } | null>(null);
   const commitRename = async () => {
@@ -86,7 +107,7 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
         state.showToast({ kind: "warn", text: t("python.busy") });
         return;
       }
-      await renameScript(path, async () => {
+      await withScriptLock(path, async () => {
         const file = await api.pyRenameFile(path, next);
         useApp.getState().renamePythonFile(path, file);
       }, t("python.fileBusy"));
@@ -97,6 +118,7 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
   };
   return (
     <div className="files-panel">
+      {confirmDialog && createPortal(confirmDialog, document.body)}
       <div className="files-group">
         <div className="files-group-head">
           <span>{t("files.panel.sql")}</span>
@@ -122,7 +144,7 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
                   title={t("files.panel.delete")}
                   onClick={(e) => {
                     e.stopPropagation();
-                    useApp.getState().deleteSavedQuery(q.id);
+                    void deleteQuery(q);
                   }}
                 >
                   <Trash2 size={12} />
@@ -145,7 +167,7 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
                 <button
                   className="sq-del"
                   title={t("files.panel.removePage")}
-                  onClick={(e) => { e.stopPropagation(); void deleteBoard(f.path); }}
+                  onClick={(e) => { e.stopPropagation(); void deleteFile(f, "html"); }}
                 >
                   <Trash2 size={12} />
                 </button>
@@ -184,7 +206,10 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
                 key={f.path}
                 className="sq-row"
                 title={f.path}
-                onDoubleClick={() => setRenaming({ path: f.path, value: f.name.replace(/\.py$/i, "") })}
+                onDoubleClick={(e) => {
+                  if ((e.target as Element).closest("button, input")) return;
+                  setRenaming({ path: f.path, value: f.name.replace(/\.py$/i, "") });
+                }}
                 onClick={() => {
                   if (renaming?.path === f.path) return;
                   useApp.getState().openPythonTab({ name: f.name, path: f.path });
@@ -200,7 +225,8 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
                     onChange={(e) => setRenaming({ path: f.path, value: e.target.value })}
                     onBlur={() => void commitRename()}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") void commitRename();
+                      if (e.nativeEvent.isComposing) return;
+                      if (e.key === "Enter") e.currentTarget.blur();
                       else if (e.key === "Escape") setRenaming(null);
                     }}
                   />
@@ -222,7 +248,7 @@ export default function FilesPanel({ onOpenHistory }: { onOpenHistory: () => voi
                   title={t("files.panel.delete")}
                   onClick={(e) => {
                     e.stopPropagation();
-                    void deletePy(f.path);
+                    void deleteFile(f, "py");
                   }}
                 >
                   <Trash2 size={12} />

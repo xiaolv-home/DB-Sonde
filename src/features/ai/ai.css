@@ -29,7 +29,7 @@
 }
 .ai-endpoint {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--text-3);
   max-width: 120px;
   overflow: hidden;
@@ -65,7 +65,7 @@
   padding: 24px 16px;
   text-align: center;
   color: var(--text-3);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.6;
 }
 .ai-empty p {
@@ -84,7 +84,7 @@
   border-radius: 8px;
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   text-align: left;
   cursor: default;
 }
@@ -105,7 +105,7 @@
   max-width: 92%;
   padding: 9px 12px;
   border-radius: 12px;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
@@ -171,7 +171,7 @@
 }
 .ai-code-lang {
   font-family: var(--mono);
-  font-size: 10.5px;
+  font-size: var(--fs-10-5);
   letter-spacing: 0.05em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -187,7 +187,7 @@
   border-radius: 5px;
   background: transparent;
   color: var(--text-3);
-  font-size: 11px;
+  font-size: var(--fs-11);
   cursor: default;
 }
 .ai-code-copy:hover {
@@ -199,7 +199,7 @@
   padding: 10px 12px;
   overflow-x: auto;
   font-family: var(--mono);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.55;
   color: var(--text);
   white-space: pre;
@@ -218,7 +218,7 @@
   border-radius: 7px;
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-12);
   cursor: default;
 }
 .ai-chip:hover {
@@ -262,7 +262,7 @@
   border-radius: 999px;
   background: var(--surface-2);
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   cursor: default;
 }
 .ai-thinking-toggle:hover:not(:disabled) {
@@ -278,7 +278,7 @@
   opacity: 0.55;
 }
 .ai-schemahint {
-  font-size: 10.5px;
+  font-size: var(--fs-10-5);
   color: var(--text-3);
   padding: 0 4px 6px;
 }
@@ -297,7 +297,7 @@
   color: var(--text);
   padding: 8px 10px;
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.5;
   outline: none;
   user-select: text;
@@ -336,7 +336,7 @@
   border: 1px solid color-mix(in srgb, var(--amber) 45%, var(--border-2));
   background: color-mix(in srgb, var(--amber) 12%, var(--surface));
   color: var(--text-2);
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.55;
 }
 
@@ -384,11 +384,11 @@
 }
 .ai-inline-title {
   font-weight: 650;
-  font-size: 13px;
+  font-size: var(--fs-13);
 }
 .ai-inline-scope {
   margin-left: auto;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--text-3);
 }
 .ai-inline-menu {
@@ -407,7 +407,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: left;
   cursor: default;
 }
@@ -435,7 +435,7 @@
   padding: 7px 10px;
   line-height: 1.5;
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   outline: none;
   user-select: text;
 }
@@ -457,7 +457,7 @@
 .ai-inline-reply {
   overflow: auto;
   max-height: 34vh;
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.6;
   user-select: text;
 }
@@ -469,7 +469,7 @@
 }
 .ai-inline-blocked {
   color: var(--red);
-  font-size: 12px;
+  font-size: var(--fs-12);
   flex: 1;
 }
 .ai-chip.stop {
@@ -483,7 +483,7 @@
   gap: 6px;
 }
 .ai-dl-info {
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--text-2);
 }
 .ai-dl-bar {
@@ -503,7 +503,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-12);
   color: var(--text-2);
   background: var(--accent-soft);
   border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent);
@@ -528,11 +528,11 @@
 .ai-focus-x:hover { color: var(--text); }
 
 .ai-detect { display: flex; align-items: center; gap: 10px; }
-.ai-detect-msg { font-size: 12px; color: var(--text-3); }
+.ai-detect-msg { font-size: var(--fs-12); color: var(--text-3); }
 .ai-model-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .ai-model-chip {
   font-family: var(--mono);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   border: 1px solid var(--border-2);
   border-radius: 6px;
   padding: 3px 8px;
@@ -555,7 +555,7 @@
   background: none;
   color: var(--text-3);
   font: inherit;
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   padding: 2px 9px;
   border-radius: 5px;
   cursor: pointer;
@@ -566,19 +566,19 @@
 .ai-roles { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 10px; }
 .ai-instruction-editor { display: grid; gap: 8px; margin-top: 10px; }
 .ai-instruction-editor textarea.input { height: auto; min-height: 150px; resize: vertical; padding: 8px; line-height: 1.55; }
-.ai-roles summary { cursor: pointer; font-size: 12.5px; color: var(--text-2); user-select: none; }
-.ai-roles-hint { font-size: 11.5px; line-height: 1.6; color: var(--text-3); margin: 8px 0 10px; }
+.ai-roles summary { cursor: pointer; font-size: var(--fs-12-5); color: var(--text-2); user-select: none; }
+.ai-roles-hint { font-size: var(--fs-11-5); line-height: 1.6; color: var(--text-3); margin: 8px 0 10px; }
 .ai-roles .field-row { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; }
-.ai-roles .field-row label { flex: 0 0 140px; font-size: 12px; color: var(--text-2); }
+.ai-roles .field-row label { flex: 0 0 140px; font-size: var(--fs-12); color: var(--text-2); }
 .ai-roles .field-row select { flex: 1; }
 
 /* 当前实际路由一览 —— 光给下拉框看不出"现在到底走哪儿" */
 .ai-roles-now { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
 .ai-role-chip {
   display: inline-flex; align-items: baseline; gap: 5px;
-  font-size: 11px; padding: 3px 8px; border-radius: 6px;
+  font-size: var(--fs-11); padding: 3px 8px; border-radius: 6px;
   border: 1px solid var(--border-2); color: var(--text-2);
 }
 .ai-role-chip.cloud { border-color: color-mix(in srgb, var(--accent) 55%, var(--border-2)); }
 .ai-role-chip.local { border-color: color-mix(in srgb, var(--green) 45%, var(--border-2)); }
-.ai-role-chip small { color: var(--text-3); font-size: 10px; }
+.ai-role-chip small { color: var(--text-3); font-size: var(--fs-10); }

@@ -3,6 +3,7 @@ import { isStaticWidget, type DashboardComponentFilterField, type DashboardDatas
 import { datasetOf } from "./resolveDatasets";
 import { activeDashboardFilters, type DashboardFilterValues } from "./filtering";
 import { dateFilterFieldsOf } from "./componentFilterFields";
+import { datasetDates, emptyDates, intersectDates, viewerDates, type DateWindow } from "./dateWindow";
 import { utcDay } from "../../lib/dates";
 
 export interface ComponentFilterValue {
@@ -20,14 +21,12 @@ const SOH = String.fromCharCode(1);
 
 const TABLE_ROWS = 200_000;
 const CHART_ROWS = 5_000;
-/** V1 merge semantics: a component date narrows the current date window, while
- * repeated dimension predicates are ANDed by the query compiler (set intersection). */
+/** A viewer narrows the actual query window. No date bound means all dates, not this month. */
 export function componentQueryDataset(dataset: DashboardDataset, value: ComponentFilterValue | undefined): DashboardDataset {
   if (!value?.start && !value?.end) return dataset;
-  const scope = dataset.metricScope ?? defaultMetricScope();
-  const start = value.start && value.start > scope.start ? value.start : scope.start;
-  const end = value.end && value.end < scope.end ? value.end : scope.end;
-  return { ...dataset, metricScope: { ...scope, start, end } };
+  const effective = viewerDates(dataset, value);
+  if (!effective) return dataset;
+  return { ...dataset, usesDefaultDates: false, metricScope: { ...dataset.metricScope, ...effective } };
 }
 
 export function componentQueryFilters(widget: DashboardWidget, value: ComponentFilterValue | undefined) {
@@ -96,6 +95,7 @@ export interface WidgetRead {
   rows: number;
   filters: ReturnType<typeof activeDashboardFilters>;
   compare: boolean;
+  dateLimit?: DateWindow;
 }
 
 /** Each card has one effective scope, including imported cards sharing a dataset.
@@ -123,15 +123,19 @@ export function planWidgetReads(
     ];
     const rows = widget.type === "table" ? TABLE_ROWS : CHART_ROWS;
     const compare = widget.type === "kpi" && Boolean(widget.options.kpi?.showComparison);
+    const dateLimit = compare ? intersectDates(document.metricScope, widget.options.lockedScope) : undefined;
     const key = JSON.stringify([dataset.connectionId, dataset.database, dataset.sql, dataset.metricIds,
-      dataset.groupBy, dataset.metricScope, dataset.compiledFrom?.dataset.updatedAt, filters, rows, compare]);
-    plans.push({ id: widget.id, key, dataset, rows, filters, compare });
+      dataset.groupBy, dataset.metricScope, dataset.compiledFrom?.dataset.updatedAt, filters, rows, compare, dateLimit]);
+    plans.push({ id: widget.id, key, dataset, rows, filters, compare, dateLimit });
   }
   return plans;
 }
 
-export function comparisonDataset(dataset: DashboardDataset, kind: "period" | "year") {
-  const base = dataset.metricScope ?? (dataset.compiledFrom?.query.dateRange
-    ? { ...defaultMetricScope(), ...dataset.compiledFrom.query.dateRange } : defaultMetricScope());
-  return { ...dataset, metricScope: shiftScope(base, kind) };
+/** A partial or out-of-bounds prior period is not a valid comparison. */
+export function comparisonDataset(dataset: DashboardDataset, kind: "period" | "year", limit?: DateWindow) {
+  const base = datasetDates(dataset);
+  if (emptyDates(base) || (!base && dataset.compiledFrom)) return undefined;
+  const shifted = shiftScope(base ?? defaultMetricScope(), kind);
+  if (limit && (shifted.start < limit.start || shifted.end > limit.end)) return undefined;
+  return { ...dataset, metricScope: shifted };
 }

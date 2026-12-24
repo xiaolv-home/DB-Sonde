@@ -9,6 +9,7 @@ import {
   type DashboardFilter,
   type DashboardWidget,
   type DashboardWidgetType,
+  type DashboardTableOptions,
   type DashboardProvenance,
 } from "./domain";
 import type { QueryScope } from "../metrics/queryPlan";
@@ -42,6 +43,7 @@ export function create(input: { title: string; description?: string }): Dashboar
 
 export interface AddWidgetInput {
   type: DashboardWidgetType;
+  tableDefaults?: DashboardTableOptions;
   /** 组件标题(已翻译好)。不传用 createWidget 的英文兜底。 */
   title?: string;
   /** 新组件的数据集。不传就是空的,由使用者在检查器里选。 */
@@ -57,6 +59,7 @@ export function addWidget(doc: DashboardDocument, input: AddWidgetInput): Create
     throw new Error("容器里不能再放容器");
   }
   let widget = createWidget(input.type, "", input.title);
+  if (input.type === "table" && input.tableDefaults) widget.options.table = { ...input.tableDefaults };
   if (input.type === "text") widget.options.content = widget.options.content ?? "";
   /* 新组件不预设数据源:数据集是全局的,该用哪一个只有人知道,猜一个塞进去比空着更
      糟 —— 图上会出现一份对不上的数,而且没人会想到去改它。检查器里选完就有数。 */

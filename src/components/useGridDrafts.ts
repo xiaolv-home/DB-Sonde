@@ -47,7 +47,7 @@ export function useGridDrafts() {
         setInserts((prev) => prev.filter((r) => r.key !== entry.key));
         return;
       case "removeInsert":
-        setInserts((prev) => [...prev, entry.row]);
+        setInserts((prev) => [...prev.slice(0, entry.index), entry.row, ...prev.slice(entry.index)]);
         return;
       case "insertCell":
         setInserts((prev) =>

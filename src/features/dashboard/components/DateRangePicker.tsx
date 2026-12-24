@@ -44,7 +44,7 @@ export default function DateRangePicker({ start, end, onChange }: Props) {
   const [mode, setMode] = useState<Mode>("day");
   const [pending, setPending] = useState<string | null>(null); // 已点起点、待点终点(代表日:日/周=当天,月=月首,年=年首)
   const [hover, setHover] = useState<string | null>(null);
-  const [view, setView] = useState(() => parse(end || start));
+  const [view, setView] = useState(() => parse(end || start || ymd(startOfToday())));
   const [pos, setPos] = useState<{ top: number; left: number; maxHeight?: number }>({ top: 0, left: 0 });
   const dialogId = useId();
   const [cursor, setCursor] = useState(end || start);
@@ -107,6 +107,7 @@ export default function DateRangePicker({ start, end, onChange }: Props) {
     return Array.from({ length: 42 }, (_, i) => addDays(gridStart, i));
   }, [view]);
 
+  const label = start && end ? start + " — " + end : "全部日期";
   const activePreset = presets().find((p) => { const [s, e] = p.range(); return s === start && e === end; });
   const todayStr = ymd(startOfToday());
   const yearBase = Math.floor(view.getFullYear() / 12) * 12;
@@ -207,7 +208,7 @@ export default function DateRangePicker({ start, end, onChange }: Props) {
     <div className="dash-daterange">
       <button ref={triggerRef} type="button" className="dash-daterange-trigger" aria-haspopup="dialog" aria-expanded={open} aria-controls={open ? dialogId : undefined} onClick={() => (open ? close() : openPop())}>
         <Calendar size={13} />
-        <span>{activePreset ? activePreset.label : `${start} — ${end}`}</span>
+        <span title={label}>{activePreset?.label ?? label}</span>
       </button>
       {open && createPortal(
         <div id={dialogId} role="dialog" aria-label="选择日期区间" className="dash-daterange-pop" ref={popRef} onKeyDown={onCalendarKey} style={{ top: pos.top, left: pos.left, maxHeight: pos.maxHeight, overflowY: pos.maxHeight ? "auto" : undefined }}>
@@ -223,7 +224,7 @@ export default function DateRangePicker({ start, end, onChange }: Props) {
               ))}
             </div>
             {grid()}
-            <div className="dash-cal-foot" role="status" aria-live="polite">{pending ? "再点一个选为终点(可跨月/年)" : `${start} — ${end}`}</div>
+            <div className="dash-cal-foot" role="status" aria-live="polite">{pending ? "再点一个选为终点(可跨月/年)" : label}</div>
           </div>
         </div>,
         document.body,

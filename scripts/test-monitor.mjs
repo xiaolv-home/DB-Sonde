@@ -1,4 +1,5 @@
 // 监控中心:接入的地址校验、存取往返、坏数据不认。
+import { loadSrc } from './lib/load-src.mjs';
 import assert from 'node:assert/strict';
 import { build } from 'esbuild';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
@@ -50,3 +51,26 @@ try {
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }
+
+const { fullscreenController } = loadSrc('monitor-window', {
+  'src/features/monitor/fullscreen.ts':'{ fullscreenController }',
+});
+const calls = [];
+let finish;
+const apply = fullscreenController(async on => {
+  calls.push(on);
+  if (on) await new Promise(resolve => {finish = resolve;});
+  return true;
+});
+const entering = apply(true);
+await Promise.resolve();
+const leaving = apply(false);
+finish();
+await Promise.all([entering,leaving]);
+assert.deepEqual(calls,[true,false],'close during entry must undo the delayed native transition');
+const alreadyFullscreen = fullscreenController(async on => { calls.push(on);return false; });
+await alreadyFullscreen(true);
+await alreadyFullscreen(false);
+assert.deepEqual(calls,[true,false,true],'preserve a pre-existing fullscreen window');
+await Promise.all([apply(true),apply(false)]);
+assert.equal(calls.length,3,'rapid enter/exit skips obsolete requests');

@@ -1,3 +1,5 @@
+import { usePreferenceFields } from "../hooks/usePreferenceFields";
+import { updatePreferences, usePreferences } from "../store/preferences";
 import { useGridDrafts } from "./useGridDrafts";
 import type { FilterOp, FilterCond, GridSort } from "../lib/queryResultView";
 import { useFloatingCorner, usePointerDrag } from "../hooks/useDrag";
@@ -18,10 +20,10 @@ import { useAi } from "../features/ai/aiStore";
 import { useI18n } from "../hooks/useI18n";
 import { GridFilterBar, ResultGridOverlays } from "./ResultGridOverlays";
 import {
-  buildRowIndex, CANCELLED, cellKey, cellsEqual, classify, columnInRanges,
+  buildRowIndex, CANCELLED, cellKey, cellsEqual, cellText, classify, columnInRanges,
   DEFAULT_W, inRanges, isNumericType, MIN_W,
-  parseInsertValue, parsePasteMatrix, rectBounds, ROW_H, selectionBounds, selectionTsvLines,
-  type AggFn, type Pos, type Rect, type UndoItem,
+  parseInsertValue, parsePasteMatrix, rectBounds, selectionBounds, selectionTsvLines,
+  type Pos, type Rect, type UndoItem,
 } from "./resultGridModel";
 
 export type { FilterOp, FilterCond, GridSort } from "../lib/queryResultView";
@@ -46,6 +48,8 @@ interface Props {
   /** Current sort keys. An array preserves SQL precedence; a singleton remains
    *  accepted for query-result grids that sort locally. */
   sort?: GridSort | GridSort[] | null;
+  /** 请求完成前表头仍对应可见数据，菜单可以继续修改正在请求的组合排序。 */
+  menuSort?: GridSort[];
   /** Sort a column (from the header right-click menu). */
   onSortColumn?: (columnName: string, dir: "asc" | "desc", columnIndex: number) => void;
   /** Add or update one key without discarding the existing sort chain. */
@@ -78,6 +82,7 @@ export default function ResultGrid({
   columnComments,
   onDirtyChange,
   sort,
+  menuSort,
   onSortColumn,
   onAddSortColumn,
   onRemoveSortColumn,
@@ -95,7 +100,7 @@ export default function ResultGrid({
   const [widths, setWidths] = useState<Record<number, number>>(() => initialViewport?.widths ?? {});
   const [selection, setRanges] = useState<Rect[]>([]);
   const [active, setActive] = useState<Pos | null>(null);
-  const [editing, setEditing] = useState<{ r: number; c: number; value: string } | null>(null);
+  const [editing, setEditing] = useState<{ r: number; c: number; value: string; changed?: boolean } | null>(null);
   const {
     edits, setEdits, colOps, setColOps, inserts, setInserts, deletes, setDeletes,
     dirtyCount, undoRef, undo, revertAll,
@@ -118,10 +123,8 @@ export default function ResultGrid({
   const commitGuardRef = useRef(false);
   const suppressLoadRef = useRef(false);
   const [saving, setSaving] = useState(false);
-  const [aggFn, setAggFn] = useState<AggFn>(() => {
-    const stored = localStorage.getItem("aggFn") as AggFn | null;
-    return stored ?? "sum";
-  });
+  const { aggregate: aggFn, nullText, rowHeight, stripes, numericRight, showTypes, columnLines, hintDelay } =
+    usePreferenceFields("aggregate", "nullText", "rowHeight", "stripes", "numericRight", "showTypes", "columnLines", "hintDelay");
 
   // 求和条可以拖开,免得挡住数据
   const aggFloat = useFloatingCorner("sonde.aggInfoPos", AGG_DEFAULT_POS);
@@ -161,7 +164,19 @@ export default function ResultGrid({
     () => buildRowIndex(inserts, rows.length), [inserts, rows.length],
   );
 
-  const rememberScroll = useGridViewport(parentRef, cols, widths, captureViewport, initialViewport);
+  // Insertions and removals change the row addressed by a visual index.
+  // Never leave a selection pointing at the row that moved into its place.
+  const insertCount = useRef(inserts.length);
+  useLayoutEffect(() => {
+    if (insertCount.current === inserts.length) return;
+    insertCount.current = inserts.length;
+    anchorRef.current = null;
+    dragRef.current = null;
+    setActive(null);
+    setRanges([]);
+  }, [inserts.length]);
+
+  const rememberScroll = useGridViewport(parentRef, cols, widths, rowHeight, captureViewport, initialViewport);
 
   const gutterW = useMemo(() => {
     const digits = String(totalRows).length;
@@ -171,22 +186,22 @@ export default function ResultGrid({
   const widthOf = useCallback((c: number) => widths[c] ?? DEFAULT_W, [widths]);
   const offsets = useMemo(() => columnOffsets(cols.length, widthOf), [cols.length, widthOf]);
   const contentWidth = gutterW + offsets[cols.length];
-  const { rows: visibleRows, columns: visibleColumns } = useGridWindow(parentRef, totalRows, offsets, editing);
+  const { rows: visibleRows, columns: visibleColumns } = useGridWindow(parentRef, totalRows, offsets, editing, rowHeight);
 
-  const firstVisibleRow = () => Math.max(0, Math.floor((parentRef.current?.scrollTop ?? 0) / ROW_H));
+  const firstVisibleRow = () => Math.max(0, Math.floor((parentRef.current?.scrollTop ?? 0) / rowHeight));
   const reveal = useCallback((row: number, column: number) => {
     const el = parentRef.current;
     if (!el) return;
     const headerHeight = el.querySelector<HTMLElement>(".grid-head")?.offsetHeight ?? 0;
-    const top = row * ROW_H;
-    const bottom = top + ROW_H + headerHeight;
+    const top = row * rowHeight;
+    const bottom = top + rowHeight + headerHeight;
     if (top < el.scrollTop) el.scrollTop = top;
     else if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight;
     const left = offsets[column];
     const right = gutterW + offsets[column + 1];
     if (left < el.scrollLeft) el.scrollLeft = left;
     else if (right > el.scrollLeft + el.clientWidth) el.scrollLeft = right - el.clientWidth;
-  }, [gutterW, offsets]);
+  }, [gutterW, offsets, rowHeight]);
 
   useEffect(() => {
     const key = scrollToKeyRef.current;
@@ -194,6 +209,7 @@ export default function ResultGrid({
     const pos = positionOfInsert.get(key);
     if (pos == null) return;
     scrollToKeyRef.current = null;
+    anchorRef.current = { r: pos, c: 0 };
     setActive({ r: pos, c: 0 });
     setRanges([{ a: { r: pos, c: 0 }, b: { r: pos, c: 0 } }]);
     suppressLoadRef.current = true;
@@ -228,8 +244,8 @@ export default function ResultGrid({
   const ranges = useMemo(() => selection.map(rect => rect.full
     ? { ...rect, b: { ...rect.b, r: Math.max(0, totalRows - 1) } }
     : rect), [selection, totalRows]);
-  const outline = useMemo(() => selectionEdges(ranges, offsets, gutterW, totalRows),
-    [ranges, offsets, gutterW, totalRows]);
+  const outline = useMemo(() => selectionEdges(ranges, offsets, gutterW, totalRows, rowHeight),
+    [ranges, offsets, gutterW, totalRows, rowHeight]);
   const inSel = useCallback((r: number, c: number) => inRanges(ranges, r, c), [ranges]);
   const bounds = useMemo(() => selectionBounds(ranges), [ranges]);
   const multiCells =
@@ -329,10 +345,10 @@ export default function ResultGrid({
   };
   const { hint: headTip, hide: hideHeadTip, schedule: scheduleHeadTip } = useHoverHint<{
     x: number; y: number; comment?: string; text: string;
-  }>();
+  }>(hintDelay);
   const showHeadTip = (i: number, e: React.MouseEvent<HTMLDivElement>) => {
     const col = cols[i];
-    if (e.buttons || !col) return hideHeadTip();
+    if (!hintDelay || e.buttons || !col) return hideHeadTip();
     scheduleHeadTip(e.currentTarget, (box) => {
       const sortIndex = sorts.findIndex(item => item.column === col.name && (item.columnIndex == null || item.columnIndex === i));
       const text = `${col.name} · ${col.typeName}${sortIndex >= 0 ? ` · ${t("data.sortPriority", { number: sortIndex + 1 })}` : ""}`;
@@ -443,16 +459,12 @@ export default function ResultGrid({
       ),
     );
   };
-  /** Add a blank row right below the active/first-visible loaded row. Display
-   *  order only — the eventual INSERT is order-independent. */
-  const addRow = () => {
+  // The context row may differ from the active end of a multi-row selection.
+  const addRow = (anchor: number) => {
     if (!canChangeRows) return;
     const key = `ins-${insertSeq.current++}`;
-    let after = active ? loadedAt(active.r) : -1;
-    if (after < 0) {
-      const loaded = loadedAt(firstVisibleRow());
-      after = loaded >= 0 ? loaded : rows.length - 1;
-    }
+    const loaded = loadedAt(anchor);
+    const after = loaded >= 0 ? loaded : inserts[insertAt(anchor)]?.after ?? rows.length - 1;
     undoRef.current.push({ kind: "addRow", key });
     setInserts((prev) => [...prev, { key, after, values: cols.map(() => undefined) }]);
     scrollToKeyRef.current = key;
@@ -462,7 +474,7 @@ export default function ResultGrid({
     if (isInsertRow(pos)) {
       const row = inserts[insertAt(pos)];
       if (!row) return;
-      undoRef.current.push({ kind: "removeInsert", row });
+      undoRef.current.push({ kind: "removeInsert", row, index: insertAt(pos) });
       setInserts((prev) => prev.filter((r) => r.key !== row.key));
       return;
     }
@@ -481,9 +493,10 @@ export default function ResultGrid({
     }
     const clicked = loadedAt(pos);
     if (clicked >= 0 && !targets.has(clicked)) targets.add(clicked);
-    const indexes = [...targets];
-    if (!indexes.length) return;
-    const allMarked = indexes.every((r) => deletes.has(r));
+    if (!targets.size) return;
+    const unmarked = [...targets].filter((r) => !deletes.has(r));
+    const allMarked = unmarked.length === 0;
+    const indexes = allMarked ? [...targets] : unmarked;
     undoRef.current.push({ kind: allMarked ? "unmarkDelete" : "markDelete", indexes });
     setDeletes((prev) => {
       const next = new Set(prev);
@@ -496,6 +509,12 @@ export default function ResultGrid({
   };
 
   const stageEdit = (pos: number, c: number, raw: string, fillSelection = false) => {
+    // Opening and leaving an editor must never coerce blank text, the literal
+    // "NULL", or an untouched INSERT default into a database NULL.
+    if (!editing?.changed) {
+      setEditing(null);
+      return;
+    }
     if (isInsertRow(pos)) {
       setInsertCell(pos, c, raw);
       setEditing(null);
@@ -526,13 +545,14 @@ export default function ResultGrid({
     void copyGrid(bounds, ranges, inSel, valueAt).catch(() => onEditError?.(t("edit.copyFailed")));
   }, [bounds, ranges, inSel, valueAt, onEditError, t]);
 
-  // Serialize the selection (header + up to 50 rows) to hand to the AI for a
+  // Serialize the selection within the configured row cap for a
   // read-only interpretation of the numbers.
   const askAiAboutSelection = () => {
     if (!bounds) return;
     const header: string[] = [];
     for (let c = bounds.c0; c <= bounds.c1; c++) header.push(cols[c]?.name ?? `col${c}`);
-    const rows: string[] = [header.join("\t"), ...selectionTsvLines(bounds, Math.min(bounds.r1, bounds.r0 + 49), inSel, valueAt)];
+    const lastRow = Math.min(bounds.r1, bounds.r0 + usePreferences.getState().aiSampleRows - 1);
+    const rows = [header.join("\t"), ...selectionTsvLines(bounds, lastRow, inSel, valueAt)];
     useAi.getState().seedAsk(
       `请解读下面这组查询结果(只读分析,不要改数据),用中文总结规律、异常或值得注意的点:\n\`\`\`\n${rows.join("\n")}\n\`\`\``,
     );
@@ -674,13 +694,12 @@ export default function ResultGrid({
       return;
     }
     if (editable && e.key === "Enter") {
-      const { text } = classify(valueAt(active.r, active.c));
-      setEditing({ r: active.r, c: active.c, value: text === "NULL" ? "" : text });
+      setEditing({ r: active.r, c: active.c, value: cellText(valueAt(active.r, active.c)) });
       e.preventDefault();
       return;
     }
     if (editable && !mod && !e.altKey && e.key.length === 1) {
-      setEditing({ r: active.r, c: active.c, value: e.key });
+      setEditing({ r: active.r, c: active.c, value: e.key, changed: true });
       e.preventDefault();
     }
   };
@@ -714,6 +733,8 @@ export default function ResultGrid({
       <GridFilterBar filters={filters} onRemoveFilter={onRemoveFilter} onClearFilter={onClearFilter} />
       <div
         className={`grid ${editable ? "editable" : ""} ${multiCells ? "multi-selected" : ""}`}
+        data-types={showTypes}
+        data-column-lines={columnLines}
         ref={parentRef}
         tabIndex={0}
         inert={saving}
@@ -766,7 +787,7 @@ export default function ResultGrid({
           })}
         </div>
 
-        <div style={{ height: totalRows * ROW_H, position: "relative" }}>
+        <div style={{ height: totalRows * rowHeight, position: "relative" }}>
           {outline.map((edge, i) => (
             <span key={i} className="grid-selection-edge" aria-hidden="true" style={edge} />
           ))}
@@ -776,9 +797,9 @@ export default function ResultGrid({
             const deleted = loaded >= 0 && deletes.has(loaded);
             return (
             <div
-              className={`g-row ${rowIndex % 2 === 1 ? "alt" : ""} ${inserted ? "insert" : ""} ${deleted ? "delete" : ""}`}
+              className={`g-row ${stripes && rowIndex % 2 === 1 ? "alt" : ""} ${inserted ? "insert" : ""} ${deleted ? "delete" : ""}`}
               key={rowIndex}
-              style={{ position: "absolute", top: rowIndex * ROW_H, left: 0, height: ROW_H, width: contentWidth }}
+              style={{ position: "absolute", top: rowIndex * rowHeight, left: 0, height: rowHeight, width: contentWidth }}
             >
               <div
                 className={`g-gutter${active?.r === rowIndex ? " is-current" : ""}`}
@@ -805,7 +826,7 @@ export default function ResultGrid({
                 return (
                   <div
                     key={ci}
-                    className={`g-cell ${cls} ${numericCols[ci] ? "right" : ""} ${selected ? "selected" : ""} ${isFocus ? "focus" : ""} ${dirty ? "dirty" : ""}`}
+                    className={`g-cell ${cls} ${numericRight && numericCols[ci] ? "right" : ""} ${selected ? "selected" : ""} ${isFocus ? "focus" : ""} ${dirty ? "dirty" : ""}`}
                     style={style}
                     title={!isEditing && text.length > 40 ? text : undefined}
                     onMouseDown={(e) => onCellMouseDown(rowIndex, ci, e)}
@@ -813,7 +834,7 @@ export default function ResultGrid({
                     onDoubleClick={() => {
                       if (editable && !savingRef.current) {
                         setActive({ r: rowIndex, c: ci });
-                        setEditing({ r: rowIndex, c: ci, value: text === "NULL" ? "" : text });
+                        setEditing({ r: rowIndex, c: ci, value: cls === "null" ? "" : text });
                       }
                     }}
                     onContextMenu={(e) => openCellMenu(rowIndex, ci, e)}
@@ -824,7 +845,7 @@ export default function ResultGrid({
                         value={editing.value}
                         autoFocus
                         onFocus={() => { commitGuardRef.current = false; }}
-                        onChange={(event) => setEditing({ ...editing, value: event.target.value })}
+                        onChange={(event) => setEditing({ ...editing, value: event.target.value, changed: true })}
                         onBlur={() => {
                           if (commitGuardRef.current) {
                             commitGuardRef.current = false;
@@ -846,7 +867,7 @@ export default function ResultGrid({
                         }}
                       />
                     ) : (
-                      <span className="g-cell-text">{text}</span>
+                      <span className="g-cell-text">{cls === "null" ? nullText : text}</span>
                     )}
                   </div>
                 );
@@ -861,7 +882,7 @@ export default function ResultGrid({
       <ResultGridOverlays
         cols={cols}
         numericCols={numericCols}
-        sorts={sorts}
+        sorts={menuSort ?? sorts}
         editable={editable}
         multiCells={multiCells}
         editing={editing !== null}
@@ -869,10 +890,7 @@ export default function ResultGrid({
         columnUpdateActive={columnUpdateActive}
         summary={summary}
         aggFn={aggFn}
-        onChangeAggFn={(fn) => {
-          setAggFn(fn);
-          localStorage.setItem("aggFn", fn);
-        }}
+        onChangeAggFn={aggregate => updatePreferences({ aggregate })}
         aggFloat={aggFloat}
         dirtyCount={dirtyCount}
         colOpsCount={colOps.size}

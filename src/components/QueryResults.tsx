@@ -1,3 +1,6 @@
+import { createPortal } from "react-dom";
+import { useConfirm } from "./useConfirm";
+import { usePreferences } from "../store/preferences";
 import { usePaneCollapse } from "../hooks/usePaneCollapse";
 import {
   Braces,
@@ -24,6 +27,7 @@ import { useApp } from "../store/appStore";
 import type { QueryTab } from "../store/appTypes";
 import type { Cell } from "../types";
 import ResultGrid from "./ResultGrid";
+import { useResultViewport } from "./useGridViewport";
 import SqlRunStatus from "./SqlRunStatus";
 import TableStructure from "./TableStructure";
 
@@ -33,8 +37,9 @@ const ExplainPanel = lazy(() => import("./ExplainPanel"));
 
 export default function QueryResults({ tab, height, collapsed = false }: { tab: QueryTab; height: number; collapsed?: boolean; }) {
   const { t } = useI18n();
+  const { askConfirm, confirmDialog } = useConfirm();
+  const confirmOriginal = (action: string) => askConfirm(t("query.exportOriginal"), action, action);
   const tabId = tab.id;
-  const activeTabId = tabId;
   const connection = useApp(state => state.meta[tab.connId]);
   const connKind = connection?.kind;
   const dirty = useApp(state => !!state.dirtyTabs[tab.id] || !!tab.savingEdits);
@@ -45,6 +50,8 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
   const resultSetIndex = Math.min(selectedSets[executionKey] ?? 0, tab.result?.additionalResults?.length ?? 0);
   const viewKey = resultViewKey(executedSql, tab.activeExecutionIndex, resultSetIndex);
   const rawResult = resultSetIndex === 0 ? tab.result : tab.result?.additionalResults?.[resultSetIndex - 1];
+  const gridKey = JSON.stringify([tabId, tab.connId, tab.database]) + viewKey;
+  const viewport = useResultViewport(gridKey, tab.view === "grid" && !tab.error ? rawResult?.columns : undefined);
   const storedView = views[viewKey] ?? EMPTY_RESULT_VIEW;
   const view = rawResult ? reconcileResultView(storedView, rawResult) : storedView;
   const resultSort = view.sort;
@@ -75,17 +82,21 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
     !!connection && connection === tab.resultConnection && tab.database === tab.tableContext.database &&
     tab.sql.trim() === tab.tableContext.previewSql.trim() &&
     matchesPreviewExecution(executedSql, tab.tableContext.previewSql, useApp.getState().meta[tab.connId]?.kind);
+  // Preserve the original row indexes while a draft exists, even if changing
+  // the SQL temporarily makes this preview read-only.
+  const allowResultView = !editablePreview && !dirty;
   const { pane, bar } = usePaneCollapse(collapsed, height);
   const keepGrid = useContext(GridWindowEnabled);
-  const result = useMemo(() => keepGrid && rawResult && !editablePreview
+  const result = useMemo(() => keepGrid && rawResult && allowResultView
     ? applySortFilter(rawResult, resultSort, resultFilters) : rawResult,
-    [keepGrid, rawResult, editablePreview, resultSort, resultFilters]);
+    [keepGrid, rawResult, allowResultView, resultSort, resultFilters]);
   return (
     <div
       ref={pane}
       className={`results${collapsed ? " collapsed" : ""}`}
       style={collapsed ? undefined : { height, flex: `0 0 ${height}px` }}
     >
+      {confirmDialog && createPortal(confirmDialog, document.body)}
       {tab.executions.length > 1 && (
         <div className="execution-tabs">
           {tab.executions.map((execution, index) => (
@@ -145,10 +156,12 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
             <button
               type="button"
               className="result-control"
+              disabled={tab.savingEdits}
               title={t("query.copyCsvTitle")}
               aria-label={t("query.copyCsv")}
               onClick={async () => {
-                const copied = await tryWriteClipboardText(serializeResult(result, "csv"));
+                if (dirty && !await confirmOriginal(t("query.copyCsv"))) return;
+                const copied = await tryWriteClipboardText(serializeResult(result, "csv", usePreferences.getState()));
                 useApp.getState().showToast(copied
                   ? { kind: "success", text: t("query.csvCopied") }
                   : { kind: "error", text: "复制失败，请检查剪贴板访问权限" });
@@ -165,11 +178,13 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
                 key={format}
                 type="button"
                 className="result-control"
+                disabled={tab.savingEdits}
                 title={label}
                 aria-label={label}
                 onClick={async () => {
                   try {
-                    const path = await exportResultFile(result, format, tab.title);
+                    if (dirty && !await confirmOriginal(label)) return;
+                    const path = await exportResultFile(result, format, tab.title, usePreferences.getState());
                     useApp.getState().showToast({
                       kind: "success",
                       text: path ? t("query.savedTo", { path }) : t("query.downloadStarted", { format: name }),
@@ -262,14 +277,15 @@ export default function QueryResults({ tab, height, collapsed = false }: { tab: 
           </Suspense>
         ) : (
           <ResultGrid
-            key={`${activeTabId}:${viewKey}`}
+            key={gridKey}
+            {...viewport}
             result={result}
             columnComments={columnComments}
             editable={editablePreview}
             onDirtyChange={reportDirty}
             onSaveEdits={(edits) => useApp.getState().saveResultEdits(tab.id, edits)}
             onEditError={(text) => useApp.getState().showToast({ kind: "error", text })}
-            {...(editablePreview
+            {...(!allowResultView
               ? {}
               : {
                 sort: resultSort,

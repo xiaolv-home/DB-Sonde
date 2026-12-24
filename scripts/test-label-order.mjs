@@ -6,7 +6,14 @@ import { readFileSync } from 'node:fs';
 
 // 跟它在浏览器里被内联执行时一个样:普通脚本,挂到 window 上。
 new Function(readFileSync('src/features/dashboard/labelOrder.runtime.js', 'utf8'))();
-const { orderLabels, orderSpecOf } = globalThis.__DASH_ORDER__;
+const { orderLabels, orderSpecOf, compareTableValues } = globalThis.__DASH_ORDER__;
+
+const sortValues = (values, dir) => values.slice().sort((a,b) => compareTableValues(a,b,dir));
+assert.deepEqual(sortValues([null, -8, 0, 3, ''], 'desc'), [3, 0, -8, null, '']);
+assert.deepEqual(sortValues([null, -8, 0, 3, ''], 'asc'), [-8, 0, 3, null, '']);
+assert.deepEqual(sortValues(['9007199254740993','9007199254740992'], 'asc'), ['9007199254740992','9007199254740993']);
+assert.deepEqual(sortValues(['店10','店2','店1'], 'asc'), ['店1','店2','店10']);
+assert.deepEqual(sortValues(['1.00000000000000001','1.0000000000000001'], 'desc'), ['1.0000000000000001','1.00000000000000001']);
 
 const widget = (type, options = {}) => ({ type, options: { topN: 0, ...options } });
 const gmv = { '西北大区': 300, '华东大区': 100, '华南大区': 200 };
@@ -103,4 +110,4 @@ const input = ['b', 'a'];
 orderLabels(input, { dimension: 'asc', metric: null });
 assert.deepEqual(input, ['b', 'a'], '排序不该改调用方的数组');
 
-console.log('label order: 22 assertions passed');
+console.log('chart labels, table values and blank ordering passed');

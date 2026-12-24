@@ -1,4 +1,5 @@
 import type { Cell, QueryResult } from "../types";
+import { isNumericType } from "./columnTypes";
 import { compareText } from "./collate";
 
 export type FilterOp = "=" | "<>" | ">" | ">=" | "<" | "<=" | "like";
@@ -7,6 +8,13 @@ export interface GridSort { column: string; columnIndex?: number; dir: "asc" | "
 export interface ResultView { sort: GridSort | null; filters: FilterCond[]; }
 export const EMPTY_RESULT_VIEW: ResultView = { sort: null, filters: [] };
 const isNull = (value: Cell) => value === null || value === undefined;
+
+/** Plain-text form of a cell for clipboard copy (NULL → empty, like DBeaver). */
+export function cellText(v: Cell): string {
+  if (v === null || v === undefined) return "";
+  if (typeof v === "object") return JSON.stringify(v);
+  return String(v);
+}
 
 /** Compare numeric database strings without rounding BIGINT/DECIMAL through Number. */
 function decimal(value: Cell) {
@@ -49,7 +57,7 @@ export function compareCells(a: Cell, b: Cell): number {
   if (left || right) return left ? -1 : 1;
   // 文本比较走 lib/collate 的那一份 —— 原来是系统默认语言、没有 numeric,
   // 跟看板表格/图表的顺序对不上(同一列网点名两个地方两种排法)。
-  return compareText(String(a), String(b));
+  return compareText(cellText(a), cellText(b));
 }
 export function eqCells(a: Cell, b: Cell): boolean {
   if (isNull(a) || isNull(b)) return isNull(a) && isNull(b);
@@ -61,11 +69,16 @@ export function eqCells(a: Cell, b: Cell): boolean {
   }
   return typeof a === "object" || typeof b === "object" ? JSON.stringify(a) === JSON.stringify(b) : String(a) === String(b);
 }
-export function matchFilter(cell: Cell, op: FilterOp, value: Cell): boolean {
-  if (op === "=") return eqCells(cell, value);
-  if (op === "<>") return isNull(value) ? !isNull(cell) : !isNull(cell) && !eqCells(cell, value);
+export function matchFilter(cell: Cell, op: FilterOp, value: Cell, numeric = false): boolean {
+  if (op === "=" || op === "<>") {
+    if (isNull(value)) return op === "=" ? isNull(cell) : !isNull(cell);
+    if (isNull(cell)) return false;
+    const equal = numeric && typeof cell === "string" && typeof value === "string"
+      ? compareCells(cell, value) === 0 : eqCells(cell, value);
+    return op === "=" ? equal : !equal;
+  }
   if (isNull(cell) || isNull(value)) return false;
-  if (op === "like") return String(cell).toLowerCase().includes(String(value).toLowerCase());
+  if (op === "like") return cellText(cell).toLowerCase().includes(cellText(value).toLowerCase());
   const order = compareCells(cell, value);
   return op === ">" ? order > 0 : op === ">=" ? order >= 0 : op === "<" ? order < 0 : order <= 0;
 }
@@ -95,14 +108,15 @@ function resolveColumn(result: QueryResult, ref: GridSort | FilterCond): number 
 export function applySortFilter(result: QueryResult, sort: GridSort | null, filters: FilterCond[]): QueryResult {
   if (!sort && !filters.length) return result;
   const conditions = filters.map(filter => ({ index: resolveColumn(result, filter), filter }))
-    .filter(condition => condition.index >= 0);
+    .filter(condition => condition.index >= 0)
+    .map(condition => ({ ...condition, numeric: isNumericType(result.columns[condition.index].typeName) }));
   const sortIndex = sort ? resolveColumn(result, sort) : -1;
   if (!conditions.length && sortIndex < 0) return result;
 
   // 筛选只走一遍。筛选或切片都会产生独立数组,排序时可直接复用。
   const rows = conditions.length ? result.rows.filter(row => {
-    for (const { index, filter } of conditions) {
-      if (!matchFilter(row[index], filter.op, filter.value)) return false;
+    for (const { index, filter, numeric } of conditions) {
+      if (!matchFilter(row[index], filter.op, filter.value, numeric)) return false;
     }
     return true;
   }) : result.rows.slice();

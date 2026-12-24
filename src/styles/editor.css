@@ -2,7 +2,8 @@
 
 /* 代码区保留原有排版,颜色由工作台主题提供。 */
 .sql-editor {
-  --code-font-size: 16.5px;
+  --code-font-size: var(--sql-size);
+  --code-line-height: var(--sql-line-height, 1.65);
   --code-vertical-padding: 10px;
   --code-line-padding: 8px;
   --code-caret-width: 2px;
@@ -195,7 +196,7 @@
   border-radius: 5px;
   padding: 1px 6px;
   color: var(--text-2);
-  font-size: 14px;
+  font-size: var(--fs-14);
 }
 
 /* 首页:一列居中,靠留白和字号分层,不靠渐变和卡片阴影 */
@@ -225,7 +226,7 @@
 .start-head .brand-icon { width: 42px; height: 42px; }
 .start-head h1 {
   margin: 0;
-  font-size: 29px;
+  font-size: var(--fs-29);
   font-weight: 670;
   letter-spacing: -0.025em;
   color: var(--text);
@@ -298,7 +299,7 @@
 }
 .start-conn-kind {
   flex: none;
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   color: var(--text-3);
 }
 .start-empty {
@@ -360,13 +361,13 @@
 }
 .start-action-hint {
   grid-column: 1 / -1;
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.4;
   color: var(--text-3);
 }
 
 .sql-run-overlay { position: absolute; inset: 0; z-index: 10; display: grid; place-items: center; padding: 8px 12px; pointer-events: none; }
-.sql-run-status { position: relative; box-sizing: border-box; width: 280px; max-width: 100%; max-height: 100%; overflow: hidden; padding: 14px 18px; border: 1px solid var(--divider); border-radius: var(--radius); background: var(--popover); box-shadow: var(--shadow-sm); font-size: 12px; }
+.sql-run-status { position: relative; box-sizing: border-box; width: 280px; max-width: 100%; max-height: 100%; overflow: hidden; padding: 14px 18px; border: 1px solid var(--divider); border-radius: var(--radius); background: var(--popover); box-shadow: var(--shadow-sm); font-size: var(--fs-12); }
 .sql-run-summary { display: flex; align-items: center; justify-content: center; gap: 9px; color: var(--accent); }
 .sql-run-summary strong { color: var(--text); font-weight: 600; }
 .sql-run-detail { display: flex; justify-content: center; flex-wrap: wrap; gap: 16px; margin-top: 8px; color: var(--text-3); }

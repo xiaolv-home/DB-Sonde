@@ -1,15 +1,12 @@
-import { translate } from "../i18n";
-import { RowPages, refreshLimit } from "../lib/rowPages";
-import { ROW_H } from "./resultGridModel";
+import { pageSizes } from "../lib/preferenceModel";
+import { updatePreferences, usePreferences } from "../store/preferences";
 import { useWorkspaceReady } from "./WorkspaceOpening";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useMemo, useState } from "react";
 import { Download, FileSpreadsheet, Filter, Info, Loader2, Upload, X } from "lucide-react";
 import { api } from "../lib/api";
 import {
   buildCountQuery,
-  buildDataQuery,
-  quoteIdent,
-  sqlLiteral,
+  buildValueFilter,
   andWhere,
   checkWhereClause,
 } from "../lib/sql";
@@ -21,17 +18,16 @@ import { useApp, type TableTab, type Toast } from "../store/appStore";
 import type {
   Cell,
   ColumnInfo,
-  ColumnMeta,
   DbKind,
 } from "../types";
-import type { CaptureViewport, GridViewport } from "./useGridViewport";
+import { useTableRows } from "./useTableRows";
 import ResultGrid, { type FilterOp, type GridSort } from "./ResultGrid";
 import { useI18n } from "../hooks/useI18n";
 
 const TableExportDialog = lazy(() => import("./TableExportDialog"));
 const DataImportDialog = lazy(() => import("./DataImportDialog"));
 
-const PAGE_SIZES = [100, 200, 500, 1000];
+
 
 interface DataPanelProps {
   engine?: string | null;
@@ -56,99 +52,22 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
   const primaryKeyId = columns.filter((c) => c.isPrimaryKey).map((c) => c.name).join("\u0001");
   const primaryKey = useMemo(() => (primaryKeyId ? primaryKeyId.split("\u0001") : []), [primaryKeyId]);
   const columnComments = useMemo(() => Object.fromEntries(columns.filter((c) => c.comment?.trim()).map((c) => [c.name, c.comment!.trim()])), [columns]);
-  const [pageSize, setPageSize] = useState(() => {
-    const stored = Number(localStorage.getItem("dataPageSize"));
-    return PAGE_SIZES.includes(stored) ? stored : 200;
-  });
-  const [rows, setRows] = useState(() => new RowPages());
-  const [cols, setCols] = useState<ColumnMeta[]>([]);
+  // Subscribe only when opening a table. A settings change must not reload an edited page.
+  const [pageSize, setPageSize] = useState(() => usePreferences.getState().pageSize);
   const [orderBy, setOrderBy] = useState<GridSort[]>([]);
   const [whereApplied, setWhereApplied] = useState("");
   const [whereInput, setWhereInput] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
-  const [hasMore, setHasMore] = useState(false);
-  const [error, setError] = useState<{ message: string; mode: "reset" | "more" | "refresh" }>();
   const [dirty, setDirty] = useState(false);
   const { askConfirm, confirmDialog } = useConfirm();
   const [exporting, setExporting] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
-  const rowsRef = useRef(rows);
-  const colsRef = useRef(cols);
-  const reqRef = useRef(0);
-  const pendingRef = useRef(false);
-  const captureViewport = useRef<CaptureViewport>(null);
-  const [grid, setGrid] = useState<{ epoch: number; viewport?: GridViewport }>({ epoch: 0 });
-  useWorkspaceReady(!loading);
-  useEffect(() => () => { reqRef.current++; pendingRef.current = false; }, []);
-
-
-  const load = useCallback(
-    async (mode: "reset" | "more" | "refresh") => {
-      if (mode === "more" && pendingRef.current) return;
-      const reqId = ++reqRef.current;
-      pendingRef.current = true;
-      const base = mode === "more" ? rowsRef.current : new RowPages();
-      const position = mode === "refresh" ? captureViewport.current?.(colsRef.current) : undefined;
-      const limit = mode === "refresh" ? refreshLimit(pageSize, rowsRef.current.length,
-        position && Math.floor(position.top / ROW_H)) : pageSize;
-      if (mode !== "more") setLoading(true);
-      else setLoadingMore(true);
-      setError(undefined);
-      try {
-        const sql = buildDataQuery(kind, tab.database, tab.schema, tab.table, {
-          where: whereApplied,
-          orderBy,
-          stableBy: primaryKey,
-          limit: limit + 1,
-          offset: base.length,
-        });
-        const res = await api.runQuery(tab.connId, tab.database, sql, limit + 1);
-        if (reqId !== reqRef.current) return;
-        const page = res.rows.slice(0, limit);
-        if (mode === "more" && (res.columns.length !== colsRef.current.length ||
-          res.columns.some((column, i) => column.name !== colsRef.current[i].name || column.typeName !== colsRef.current[i].typeName))) {
-          throw new Error(translate(useApp.getState().language, "data.shapeChanged"));
-        }
-        const next = base.append(page);
-        rowsRef.current = next;
-        setRows(next);
-        if (mode !== "more") {
-          colsRef.current = res.columns;
-          setCols(res.columns);
-          // 新结果仍单独挂载,不复用旧行的选区或撤销记录。手动刷新只保留浏览位置和列宽。
-          const viewport = mode === "refresh" ? captureViewport.current?.(res.columns) : undefined;
-          setGrid(previous => ({ epoch: previous.epoch + 1, viewport }));
-        }
-        setHasMore(res.rows.length > limit || res.truncated);
-        return true;
-      } catch (e) {
-        if (reqId !== reqRef.current) return;
-        setError({ message: String(e), mode });
-        if (mode === "reset") setHasMore(false);
-      } finally {
-        if (reqId === reqRef.current) {
-          pendingRef.current = false;
-          setLoading(false);
-          setLoadingMore(false);
-        }
-      }
-    },
-    [kind, tab.connId, tab.database, tab.schema, tab.table, whereApplied, orderBy, pageSize, primaryKey],
+  const { page, loading, loadingMore, error, matchesCriteria, load, captureViewport } = useTableRows(
+    tab, kind, { where: whereApplied, orderBy, pageSize, primaryKey }, columnsReady, reloadKey,
   );
-
-  useEffect(() => {
-    if (!columnsReady) return;
-    void load("reset");
-  }, [columnsReady, load]);
-
-  /* 只认 reloadKey —— 它是外面「请求刷新一次」时自增的计数器。load 的身份会随
-     筛选/排序/分页变,列信息刷新一次就是新数组,列进依赖的话每改一次条件就额外多刷一次。 */
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  useEffect(() => { if (reloadKey > 0 && columnsReady) void load("refresh"); }, [reloadKey]);
-
-  const result = useMemo(() => ({ columns: cols, rows }), [cols, rows]);
+  const { rows, columns: cols, hasMore } = page;
+  const exportDisabled = exporting || !cols.length || !matchesCriteria;
+  useWorkspaceReady(!loading);
 
   const guardDataShapeChange = (change: () => void) => {
     if (dirty) {
@@ -177,7 +96,8 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
     if (problem) { useApp.getState().showToast({ kind: "error", text: problem }); return; }
     guardDataShapeChange(() => {
       setWhereInput(clause);
-      setWhereApplied(clause);
+      if (error?.mode === "reset" && clause === whereApplied) void load("reset");
+      else setWhereApplied(clause);
     });
   };
 
@@ -189,23 +109,21 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
   };
 
   /** AND a new clause onto the current WHERE (so multiple menu filters stack). */
-  const andFilter = (clause: string) => applyFilter(andWhere(whereApplied, clause));
-
-  const filterByValue = (colName: string, value: Cell, op: FilterOp) => {
-    const col = quoteIdent(kind, colName);
-    if (value === null || value === undefined) {
-      andFilter(op === "<>" ? `${col} IS NOT NULL` : `${col} IS NULL`);
-    } else if (op === "like") {
-      andFilter(`${col} LIKE ${sqlLiteral(`%${String(value)}%`, kind)}`);
-    } else {
-      andFilter(`${col} ${op} ${sqlLiteral(value, kind)}`);
+  const filterByValue = (colName: string, value: Cell, op: FilterOp, columnIndex: number) => {
+    try {
+      const clause = buildValueFilter(kind, colName, value, op, cols[columnIndex]?.typeName);
+      applyFilter(andWhere(whereApplied, clause));
+    } catch (error) {
+      useApp.getState().showToast({ kind: "error", text: String(error) });
     }
   };
 
   const changePageSize = (size: number) => {
+    const next = pageSizes.find(option => option === size);
+    if (!next) return;
     guardDataShapeChange(() => {
-      localStorage.setItem("dataPageSize", String(size));
-      setPageSize(size);
+      updatePreferences({ pageSize: next });
+      setPageSize(next);
     });
   };
 
@@ -228,7 +146,7 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
     const connection = state.meta[tab.connId];
     if (!connection) throw new Error(t("query.notConnected"));
     const transactional = supportsAtomicWrites(kind, connection.manualTransactions, engine);
-    const plan = planTableWrite({ ...tab, kind, transactional }, columns, result, whereApplied, changes, t);
+    const plan = planTableWrite({ ...tab, kind, transactional }, columns, page, whereApplied, changes, t);
     const prompts: string[] = [];
     if (plan.assignments.length) {
       const sql = buildCountQuery(kind, tab.database, tab.schema, tab.table, whereApplied);
@@ -260,11 +178,12 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
   async function exportFile(format: "csv" | "xlsx", selection: TableExportSelection): Promise<Toast> {
     setExporting(true);
     try {
+      const options = usePreferences.getState();
       const outcome = await exportTableData({
         kind, database: tab.database, schema: tab.schema, table: tab.table,
         orderBy, stableBy: primaryKey, selection,
         run: (sql, maxRows) => api.runQuery(tab.connId, tab.database, sql, maxRows),
-        save: result => exportResultFile(result, format, selection.where ? `${tab.table}-筛选` : tab.table),
+        save: result => exportResultFile(result, format, selection.where ? `${tab.table}-筛选` : tab.table, options),
       });
       if (outcome.kind === "empty") return { kind: "info", text: t("data.exportEmpty") };
       if (outcome.kind === "tooMany") return { kind: "warn", text: t("data.exportTooMany", {
@@ -281,9 +200,9 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
   }
 
   async function startExport(format: "csv" | "xlsx") {
-    if (exporting) return;
+    if (exportDisabled) return;
     const title = t(format === "csv" ? "query.exportCsv" : "query.exportXlsx");
-    if (dirty && !(await askConfirm(t("data.exportDirty"), title))) return;
+    if (dirty && !(await askConfirm(t("data.exportDirty"), title, title))) return;
     if (format === "xlsx") setExportOpen(true);
     else useApp.getState().showToast(await exportFile(format, { where: whereApplied }));
   }
@@ -315,7 +234,7 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
         </span>
         <div className="data-pagination">
           <select value={pageSize} aria-label={t("data.perPage")} onChange={(e) => changePageSize(Number(e.target.value))}>
-            {PAGE_SIZES.map((n) => (
+            {pageSizes.map((n) => (
               <option key={n} value={n}>{t("data.perPageOption", { n })}</option>
             ))}
           </select>
@@ -330,11 +249,11 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
               <Upload size={14} /> <span>{t("import.button")}</span>
             </button>
           )}
-          <button className="btn ghost sm" onClick={() => void startExport("csv")} disabled={exporting || cols.length === 0}
+          <button className="btn ghost sm" onClick={() => void startExport("csv")} disabled={exportDisabled}
             title={t("query.exportCsv")} aria-label={t("query.exportCsv")}>
             {exporting ? <Loader2 size={14} className="spin" /> : <Download size={14} />} <span>{t("query.exportCsv")}</span>
           </button>
-          <button className="btn ghost sm" onClick={() => void startExport("xlsx")} disabled={exporting || cols.length === 0}
+          <button className="btn ghost sm" onClick={() => void startExport("xlsx")} disabled={exportDisabled}
             title={t("query.exportXlsx")} aria-label={t("query.exportXlsx")}>
             {exporting ? <Loader2 size={14} className="spin" /> : <FileSpreadsheet size={14} />} <span>{t("query.exportXlsx")}</span>
           </button>
@@ -351,17 +270,18 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
         ) : (
           <>
             <ResultGrid
-              key={grid.epoch}
-              initialViewport={grid.viewport}
+              key={page.epoch}
+              initialViewport={page.viewport}
               captureViewport={captureViewport}
-              result={result}
-              editable={editable && !loading && (!error || error.mode === "more")}
+              result={page}
+              editable={editable && matchesCriteria && !loading && (!error || error.mode === "more")}
               onSaveTable={saveTable}
               onEditError={(text) => useApp.getState().showToast({ kind: "error", text })}
               nullableColumns={nullableColumns}
               columnComments={columnComments}
               onDirtyChange={handleDirtyChange}
-              sort={orderBy}
+              sort={page.criteria?.orderBy}
+              menuSort={orderBy}
               onSortColumn={sortColumn}
               onAddSortColumn={addSortColumn}
               onRemoveSortColumn={removeSortColumn}
@@ -378,7 +298,8 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
               </div>
             )}
             {error && <div className="grid-refresh-error" role="alert">
-              {error.message} <button className="btn sm" disabled={dirty && error.mode !== "more"} onClick={() => void load(error.mode)}>{t("action.refresh")}</button>
+              <span>{!matchesCriteria && t("data.previousRows")}{error.message}</span>
+              <button className="btn sm" disabled={dirty && error.mode !== "more"} onClick={() => void load(error.mode)}>{t("action.refresh")}</button>
             </div>}
             {loadingMore && (
               <div className="grid-loadmore">
@@ -411,9 +332,10 @@ export default function DataPanel({ tab, engine, kind, columns, columnsReady, ed
             database={tab.database}
             schema={tab.schema}
             initialTable={tab.table}
-            onClose={() => {
-              setImportOpen(false);
-              void load("refresh");
+            onClose={() => setImportOpen(false)}
+            onWrite={(table, completed) => {
+              // Successful imports already refresh the target via openTableInspector.
+              if (!completed && table === tab.table) void load("refresh");
             }}
           />
         </Suspense>

@@ -8,8 +8,9 @@
  * 左边的页面列表平时收起,把地方让给页面:鼠标碰到左边缘(或点地址栏左边的按钮)滑出来,移开就收回。
  * 全屏:页面铺满整个窗口,窗口同时进系统全屏;退出时只撤销自己做的那一步(本来就全屏的窗口不动)。
  * 铺满靠原地 position: fixed,不搬 DOM —— iframe 一搬就整页重载,登录和当前页都会丢。 */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { AppWindow, ExternalLink, Globe, Maximize2, Minimize2, PanelLeft, Pencil, Plus, RotateCw, ShieldAlert, Trash2 } from "lucide-react";
+import { fullscreenController } from "./fullscreen";
 import AssetShell from "../assets/AssetShell";
 import { useConfirm } from "../../components/useConfirm";
 import { api } from "../../lib/api";
@@ -61,7 +62,7 @@ export default function MonitorCenter() {
   const [listShown, setListShown] = useState(false);
   const [full, setFull] = useState(false);
   /** 系统全屏是不是这里开的:退出时只撤销自己开的 */
-  const enteredNative = useRef(false);
+  const [syncFullscreen] = useState(() => fullscreenController(setWindowFullscreen));
   const active = sources.find((s) => s.id === activeId) ?? null;
   const activeUrl = active?.url ?? null;
   const embedSrc = active ? monitorFrameSrc(active.url) : null;
@@ -79,12 +80,12 @@ export default function MonitorCenter() {
 
   const exitFull = useCallback(() => {
     setFull(false);
-    if (enteredNative.current) { enteredNative.current = false; void setWindowFullscreen(false); }
-  }, []);
+    void syncFullscreen(false);
+  }, [syncFullscreen]);
   const enterFull = () => {
     setFull(true);
     setListShown(false);
-    void setWindowFullscreen(true).then((changed) => { enteredNative.current = changed; });
+    void syncFullscreen(true);
   };
   // 全屏时 Esc 退出(焦点在嵌进来的页面里时按键到不了这里,所以右上角一直留着退出按钮)
   useEffect(() => {
@@ -95,7 +96,7 @@ export default function MonitorCenter() {
   }, [full, exitFull]);
   // 关掉监控中心(切到别的中心、关数据资产)时顺带退出全屏
   useEffect(() => { if (!open && full) exitFull(); }, [open, full, exitFull]);
-  useEffect(() => () => { if (enteredNative.current) void setWindowFullscreen(false); }, []);
+  useEffect(() => () => { void syncFullscreen(false); }, [syncFullscreen]);
 
   const persist = useCallback((next: MonitorSource[]) => {
     try { monitorRepository.save(next); setSources(next); return true; }

@@ -641,7 +641,87 @@ try {
     ok('历史版本:去重、按 2 分钟分段、首份保留、恢复不顶掉前一份、最多 30 份');
   }
 
+  await checkPersistence(dir, m, ok);
+
   console.log(`canvas: ${n} 项通过`);
 } finally {
   rmSync(dir, { recursive: true, force: true });
+}
+
+async function checkPersistence(dir, model, ok) {
+  const file = join(dir, 'persistence.cjs');
+  await build({
+    stdin: { resolveDir: resolve('.'), contents: [
+      'export * from "./src/features/canvas/canvasLibrary";',
+      'export * from "./src/features/canvas/canvasRepository";',
+      'export * from "./src/lib/platform/canvasWindowSync";',
+      'export {api} from "./src/lib/api";',
+    ].join('\n') },
+    platform: 'node', bundle: true, format: 'cjs', outfile: file, logLevel: 'silent',
+    plugins: [{ name: 'desktop-stub', setup(b) {
+      b.onResolve({ filter: /(?:lib\/(?:api|mockBackend)|@tauri-apps\/api\/(?:event|window))$/ },
+        () => ({ path: 'desktop', namespace: 'stub' }));
+      b.onLoad({ filter: /.*/, namespace: 'stub' }, () => ({ contents: [
+        'export const api = {}, inTauri = true, Window = { getByLabel: () => api.window };',
+        'export const getCurrentWindow = () => api.window;',
+        'export const listen = (name, fn) => { api[name] = fn; return () => { delete api[name]; }; };',
+        'export const emit = (name, payload) => { void api[name]?.({payload}); };',
+      ].join('\n') }));
+    }}],
+  });
+  const { api, loadCanvasesAsync, loadCanvasHistoryAsync, createCanvasLibrary, bindCanvasWindow, flushCanvasWindow } =
+    createRequire(import.meta.url)(file);
+  api.loadCanvases = async () => { throw Error('read failed'); };
+  await assert.rejects(loadCanvasesAsync(), /read failed/);
+  api.loadCanvases = async () => [{}];
+  api.loadCanvasHistory = async () => ({ broken: [null] });
+  await assert.rejects(loadCanvasesAsync(), /格式异常/);
+  await assert.rejects(loadCanvasHistoryAsync(), /格式异常/);
+  const a = model.newCanvas('a'), b = model.newCanvas('b');
+  const writes = [], published = [], warnings = [];
+  const library = createCanvasLibrary({ docs: [a,b], history: {}, publish: docs => published.push(docs), warn: e => warnings.push(e) });
+  let release;
+  api.saveCanvases = docs => new Promise(resolve => { writes.push(docs); release = resolve; });
+  api.saveCanvasHistory = async () => { throw Error('history full'); };
+  const pending = library.save(a.id, { nodes:[model.newNode('rect', 4, 6)], edges:[] }, false);
+  const removing = library.remove(b.id);
+  await Promise.resolve();
+  assert.equal(writes.length, 1);
+  assert.equal(published.length, 0, 'pending write must not be acknowledged');
+  release();
+  await pending;
+  await Promise.resolve();
+  assert.equal(writes.length, 2);
+  assert.equal(writes[1][0].nodes.length, 1, 'deletion must retain edits committed during confirmation');
+  release();
+  await removing;
+  await library.idle();
+  assert(warnings.some(e => e.includes('history full')));
+  api.saveCanvases = async () => { throw Error('disk full'); };
+  await assert.rejects(library.remove(a.id), /disk full/);
+  api.saveCanvases = async docs => writes.push(docs);
+  await library.update(list => list.map(d => ({ ...d, name: 'renamed' })));
+  assert.deepEqual(published.at(-1).map(d => [d.name,d.nodes.length]), [['renamed',1]]);
+  ok('画布读取失败、串行写入、删除与自动保存交错、写入失败重试、历史错误隔离');
+
+  await flushCanvasWindow();
+  let delayed, requested = 0, prevented = false;
+  api.window = { onCloseRequested(fn) { api.close = fn; return () => { delete api.close; }; } };
+  const actions = { flush: () => new Promise(resolve => { delayed = resolve; }), close: () => { requested++; } };
+  const off = await bindCanvasWindow(() => actions);
+  api.close({ preventDefault() { prevented = true; } });
+  assert(prevented && requested === 1);
+  let exited = false;
+  const exit = flushCanvasWindow().then(() => { exited = true; });
+  await new Promise(resolve => setImmediate(resolve));
+  api['canvas://flushed']({ payload: { id: 'old', saved: true } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert(!exited);
+  delayed(true);
+  await exit;
+  actions.flush = async () => false;
+  await assert.rejects(flushCanvasWindow(), /未确认/);
+  await off();
+  assert(!api.close && !api['canvas://flush'] && !api['canvas://flushed']);
+  ok('独立画布关闭拦截、退出等候本次写入、忽略旧回执、保存失败阻止退出');
 }

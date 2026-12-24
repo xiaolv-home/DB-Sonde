@@ -67,6 +67,7 @@ pub struct PyStatus {
     bundled: bool,
     /// 没内置时,这个平台能不能下载(有资产名且哈希已配置)。
     downloadable: bool,
+    downloading: bool,
     /// 0-100,仅下载阶段有意义;解压阶段看 extracting。
     progress: u8,
     version: String,
@@ -76,14 +77,17 @@ pub struct PyStatus {
 }
 
 fn make_status(app: &tauri::AppHandle, rt: &PyRuntime) -> PyStatus {
+    let progress = *lock_unpoisoned(&rt.progress);
+    let installed = runtime_ready();
     PyStatus {
-        installed: runtime_ready(),
+        installed,
+        downloading: progress.is_some(),
         extracting: *lock_unpoisoned(&rt.extracting),
         bundled: bundled_tar(app).is_some(),
         downloadable: runtime_asset().is_some_and(|(_, sha)| !sha.is_empty()),
-        progress: lock_unpoisoned(&rt.progress).unwrap_or(0),
+        progress: progress.unwrap_or(0),
         version: RUNTIME_VERSION.to_string(),
-        python: runtime_ready().then(|| python_bin().to_string_lossy().into_owned()),
+        python: installed.then(|| python_bin().to_string_lossy().into_owned()),
         workspace: workspace_dir().to_string_lossy().into_owned(),
         error: lock_unpoisoned(&rt.error).clone(),
     }

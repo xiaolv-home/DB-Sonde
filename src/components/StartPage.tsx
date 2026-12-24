@@ -24,7 +24,7 @@ export default function StartPage() {
   const open = (cfg: ConnectionConfig) => {
     setOpening(cfg);
     const app = useApp.getState();
-    if (!app.meta[cfg.id]) app.connect(cfg.id).catch(() => setOpening(undefined)); // 报错 connect 自己提示了
+    if (!app.meta[cfg.id]) app.connect(cfg.id).catch(() => setOpening(current => current === cfg ? undefined : current)); // 报错 connect 自己提示了
   };
   const actions = [
     { icon: Sparkles, title: "AI", hint: t("start.aiHint"), run: () => useAi.getState().togglePanel() },

@@ -34,7 +34,7 @@ export default function DataImportDialog(props: ImportProps) {
         <div className="modal-head" style={{ gap: 10 }}>
           <FileSpreadsheet size={17} style={{ color: "var(--accent)" }} />
           <h3>导入 CSV / Excel 数据</h3>
-          <span className="muted" style={{ fontSize: 12 }}>
+          <span className="muted" style={{ fontSize: "var(--fs-12)" }}>
             {connName} · {database}
             {schema && schema !== "main" ? `.${schema}` : ""}
           </span>
@@ -90,10 +90,10 @@ export default function DataImportDialog(props: ImportProps) {
             <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
               {parsing ? <Loader2 size={18} className="spin" /> : <Upload size={18} style={{ color: "var(--accent)" }} />}
               <div>
-                <div style={{ fontWeight: 600, fontSize: 13 }}>
+                <div style={{ fontWeight: 600, fontSize: "var(--fs-13)" }}>
                   {fileName ? fileName : "拖入 .csv / .tsv / .xlsx 文件，或点击选择本地文件"}
                 </div>
-                <div className="muted" style={{ fontSize: 11.5, marginTop: 2 }}>
+                <div className="muted" style={{ fontSize: "var(--fs-11-5)", marginTop: 2 }}>
                   {activeSheet
                     ? `共识别 ${activeSheet.headers.length} 列 · ${activeSheet.rows.length.toLocaleString()} 行数据（自动兼容 UTF-8 / GB18030 编码）`
                     : t("import.formats")}
@@ -107,7 +107,7 @@ export default function DataImportDialog(props: ImportProps) {
             <>
               <div style={{ display: "flex", gap: 12, flexWrap: "wrap", alignItems: "flex-end" }}>
                 <div>
-                  <label style={{ display: "block", fontSize: 12, color: "var(--text-2)", marginBottom: 4 }}>导入方式</label>
+                  <label style={{ display: "block", fontSize: "var(--fs-12)", color: "var(--text-2)", marginBottom: 4 }}>导入方式</label>
                   <div className="kind-tabs">
                     <button
                       type="button"
@@ -139,7 +139,7 @@ export default function DataImportDialog(props: ImportProps) {
 
                 {sheets.length > 1 && (
                   <div>
-                    <label style={{ display: "block", fontSize: 12, color: "var(--text-2)", marginBottom: 4 }}>Excel 工作表</label>
+                    <label style={{ display: "block", fontSize: "var(--fs-12)", color: "var(--text-2)", marginBottom: 4 }}>Excel 工作表</label>
                     <select
                       className="select"
                       value={sheetIdx}
@@ -161,7 +161,7 @@ export default function DataImportDialog(props: ImportProps) {
                 )}
 
                 <div style={{ flex: "1 1 200px" }}>
-                  <label style={{ display: "block", fontSize: 12, color: "var(--text-2)", marginBottom: 4 }}>
+                  <label style={{ display: "block", fontSize: "var(--fs-12)", color: "var(--text-2)", marginBottom: 4 }}>
                     {mode === "create" ? "新建表名" : "目标已有表"}
                   </label>
                   {mode === "create" ? (
@@ -183,7 +183,7 @@ export default function DataImportDialog(props: ImportProps) {
                   )}
                 </div>
 
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, height: 32, cursor: "pointer" }}>
+                <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--fs-12-5)", height: 32, cursor: "pointer" }}>
                   <input
                     type="checkbox"
                     checked={firstRowIsHeader}
@@ -193,7 +193,7 @@ export default function DataImportDialog(props: ImportProps) {
                 </label>
 
                 {mode === "append" && replaceAllowed && (
-                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: 12.5, height: 32, cursor: "pointer", color: truncateBeforeAppend ? "var(--red)" : undefined }}>
+                  <label style={{ display: "inline-flex", alignItems: "center", gap: 6, fontSize: "var(--fs-12-5)", height: 32, cursor: "pointer", color: truncateBeforeAppend ? "var(--red)" : undefined }}>
                     <input
                       type="checkbox"
                       checked={truncateBeforeAppend}
@@ -206,7 +206,7 @@ export default function DataImportDialog(props: ImportProps) {
 
               <div>
                 <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 6 }}>
-                  <b style={{ fontSize: 12.5 }}>字段映射与类型推断（已选 {mappings.filter((m) => m.enabled).length} / {mappings.length} 列）</b>
+                  <b style={{ fontSize: "var(--fs-12-5)" }}>字段映射与类型推断（已选 {mappings.filter((m) => m.enabled).length} / {mappings.length} 列）</b>
                   {mode === "create" && (
                     <button
                       type="button"
@@ -243,22 +243,23 @@ export default function DataImportDialog(props: ImportProps) {
                             <input
                               type="checkbox"
                               checked={col.enabled}
+                              disabled={mode === "append" && !col.targetName}
                               onChange={(e) => updateMapping(idx, { enabled: e.target.checked })}
                             />
                           </td>
-                          <td className="mono">{col.sourceHeader}</td>
+                          <td className="mono" style={{ whiteSpace: "pre-wrap" }}>{col.sourceHeader}</td>
                           <td>
                             {mode === "create" ? (
                               <input
                                 className="input mono"
-                                style={{ height: 26, padding: "0 6px", fontSize: 12 }}
+                                style={{ height: 26, padding: "0 6px", fontSize: "var(--fs-12)" }}
                                 value={col.targetName}
                                 onChange={(e) => updateMapping(idx, { targetName: e.target.value })}
                               />
                             ) : (
                               <select
                                 className="select mono"
-                                style={{ height: 26, padding: "0 6px", fontSize: 12 }}
+                                style={{ height: 26, padding: "0 6px", fontSize: "var(--fs-12)" }}
                                 value={col.targetName}
                                 onChange={(e) => {
                                   const picked = existingCols?.find((c) => c.name === e.target.value);
@@ -271,6 +272,7 @@ export default function DataImportDialog(props: ImportProps) {
                                   });
                                 }}
                               >
+                                {!col.targetName && <option disabled value="">{t("import.chooseColumn")}</option>}
                                 {existingCols?.map((ec) => (
                                   <option key={ec.name} value={ec.name}>
                                     {ec.name} ({ec.dataType})
@@ -283,7 +285,7 @@ export default function DataImportDialog(props: ImportProps) {
                             {mode === "create" ? (
                               <input
                                 className="input mono"
-                                style={{ height: 26, padding: "0 6px", fontSize: 12, width: 140 }}
+                                style={{ height: 26, padding: "0 6px", fontSize: "var(--fs-12)", width: 140 }}
                                 value={col.sqlType}
                                 onChange={(e) => updateMapping(idx, { sqlType: e.target.value })}
                               />
@@ -312,7 +314,7 @@ export default function DataImportDialog(props: ImportProps) {
 
               {activeSheet.rows.length > 0 && (
                 <div>
-                  <b style={{ fontSize: 12.5, display: "block", marginBottom: 6 }}>
+                  <b style={{ fontSize: "var(--fs-12-5)", display: "block", marginBottom: 6 }}>
                     数据预览（前 {Math.min(8, activeSheet.rows.length)} 行 / 共 {activeSheet.rows.length.toLocaleString()} 行）
                   </b>
                   <div style={{ maxHeight: 160, overflow: "auto", border: "1px solid var(--border)", borderRadius: 8 }}>
@@ -359,7 +361,7 @@ export default function DataImportDialog(props: ImportProps) {
                 borderRadius: 8,
                 background: "color-mix(in srgb, var(--red) 10%, var(--surface-2))",
                 color: "var(--red)",
-                fontSize: 12.5,
+                fontSize: "var(--fs-12-5)",
                 whiteSpace: "pre-wrap",
               }}
             >
@@ -370,7 +372,7 @@ export default function DataImportDialog(props: ImportProps) {
         </div>
 
         <div className="modal-foot">
-          <span className="muted" style={{ marginRight: "auto", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <span className="muted" style={{ marginRight: "auto", fontSize: "var(--fs-12)", display: "inline-flex", alignItems: "center", gap: 6 }}>
             <CheckCircle2 size={14} style={{ color: "var(--green)" }} />
             {atomic ? t("import.atomic") : t("import.partial")}
           </span>

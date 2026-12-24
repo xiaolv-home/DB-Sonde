@@ -13,7 +13,7 @@ try {
     outfile: join(dir, 'qa.js'), banner: {js:'try {'}, footer: {js:'} catch(error) { window.webkit.messageHandlers.qa.postMessage(JSON.stringify({error:String(error.stack || error)})); }'}, external: ['virtual:echarts-standalone'],
     plugins: [{ name: 'inline-assets', setup(b) {
       // These workspaces are not part of a restored table's path.
-      b.onResolve({filter: /(?:PythonPanel|DashboardWorkspace|AnalysisWorkspace)$/}, () => ({path:'unused-workspace',namespace:'unused'}));
+      b.onResolve({filter: /(?:PythonPanel|AnalysisWorkspace)$/}, () => ({path:'unused-workspace',namespace:'unused'}));
       b.onLoad({filter: /.*/, namespace:'unused'}, () => ({contents:'export default function UnusedWorkspace() { return null; }',loader:'js'}));
       b.onResolve({filter: /\?(raw|inline-min)$/}, args => ({path: resolve(args.resolveDir, args.path.split('?')[0]), namespace:'inline'}));
       b.onLoad({filter: /.*/, namespace:'inline'}, args => ({contents: `export default ${JSON.stringify(readFileSync(args.path,'utf8'))}`, loader:'js'}));
@@ -26,6 +26,6 @@ try {
   const output = execFileSync(join(dir, 'webkit'), [join(dir, 'qa.html')], { encoding: 'utf8', timeout: 45000 });
   const report = JSON.parse(output.trim());
   assert(!report.error, report.error);
-  assert.equal(report.tests.length, 28);
+  assert.equal(report.tests.length, 50);
   report.tests.forEach(test => console.log(test));
 } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -29,15 +29,26 @@ fn config_file(app: &AppHandle, name: &str) -> AppResult<PathBuf> {
     Ok(dir.join(name))
 }
 
+// JSON null and a missing file both cross the IPC boundary as null. Only a
+// missing file is a valid reason to initialize an empty library or migrate.
+fn read_collection(path: &std::path::Path, valid: fn(&Value) -> bool) -> AppResult<Option<Value>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let value = serde_json::from_slice(&bytes)?;
+    if !valid(&value) {
+        return Err(AppError::msg("画布存储格式异常，已保留原文件"));
+    }
+    Ok(Some(value))
+}
+
 #[tauri::command(async)]
 pub fn load_canvases(app: AppHandle) -> AppResult<Option<Value>> {
     let _guard = lock_store();
     let path = config_file(&app, "lineage-canvases.json")?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let bytes = std::fs::read(&path)?;
-    Ok(Some(serde_json::from_slice(&bytes)?))
+    read_collection(&path, Value::is_array)
 }
 
 #[tauri::command(async)]
@@ -57,11 +68,7 @@ pub fn save_canvases(app: AppHandle, documents: Value) -> AppResult<()> {
 pub fn load_canvas_history(app: AppHandle) -> AppResult<Option<Value>> {
     let _guard = lock_store();
     let path = config_file(&app, "lineage-canvas-history.json")?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let bytes = std::fs::read(&path)?;
-    Ok(Some(serde_json::from_slice(&bytes)?))
+    read_collection(&path, Value::is_object)
 }
 
 #[tauri::command(async)]
@@ -79,6 +86,20 @@ pub fn save_canvas_history(app: AppHandle, history: Value) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+
+    #[test]
+    fn only_missing_files_are_treated_as_uninitialized() {
+        use super::{read_collection, Value};
+        let path = std::env::temp_dir().join(format!("canvas-{}.json", uuid::Uuid::new_v4()));
+        assert!(read_collection(&path, Value::is_array).unwrap().is_none());
+        for invalid in ["null", "{broken", "{}"] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(read_collection(&path, Value::is_array).is_err());
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), invalid);
+        }
+        assert!(read_collection(&path, Value::is_object).unwrap().is_some());
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[test]
     fn atomic_canvas_roundtrip_writes_clean_json() {

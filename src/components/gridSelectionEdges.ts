@@ -39,7 +39,7 @@ function traceEdges(boxes: Box[], horizontal: boolean, edges: Edge[]) {
 }
 
 /** 坐标系与数据行相同。裁到真实数据范围,不可裁到屏幕边缘。 */
-export function selectionEdges(ranges: Rect[], offsets: number[], gutter: number, rowCount: number): Edge[] {
+export function selectionEdges(ranges: Rect[], offsets: number[], gutter: number, rowCount: number, rowHeight = ROW_H): Edge[] {
   const boxes: Box[] = [];
   for (const range of ranges) {
     const { r0, r1, c0, c1 } = rectBounds(range);
@@ -48,7 +48,7 @@ export function selectionEdges(ranges: Rect[], offsets: number[], gutter: number
     if (left >= right || top >= bottom) continue;
     boxes.push({
       x0: gutter + offsets[left], x1: gutter + offsets[right],
-      y0: top * ROW_H, y1: bottom * ROW_H,
+      y0: top * rowHeight, y1: bottom * rowHeight,
     });
   }
   const edges: Edge[] = [];

@@ -31,6 +31,9 @@
 
   /** 清空一个容器:先把里面的图表实例释放掉,再清 DOM。 */
   function clearNode(node) {
+    node.querySelectorAll(".dash-x-tablewrap").forEach(function (wrap) {
+      if (wrap.releaseLayout) wrap.releaseLayout();
+    });
     var nodes = node.querySelectorAll ? node.querySelectorAll(".dash-x-chart") : [];
     for (var i = 0; i < nodes.length; i++) {
       var inst = echarts.getInstanceByDom(nodes[i]);
@@ -89,7 +92,7 @@
   }
 
   // ---- 每个组件的 UI 状态(下钻路径 / 切换项) ----
-  var STATE = {};
+  var STATE = Object.create(null);
   function stateOf(id) { if (!STATE[id]) STATE[id] = { path: [], active: null }; return STATE[id]; }
 
   // ---- 计算当前视图:选表 + 过滤路径 + x 维度 + 系列维度 + 显示指标 ----
@@ -115,20 +118,10 @@
       /* 第 0 层就是组件自己绑的维度,第 k 层才换成链里的第 k-1 个 —— 跟在线一套算法。
          原来是 dims[min(path.length, len-1)],没钻的时候就已经按下一层维度出图了。 */
       var level = Math.min(st.path.length, bw.drillDimensions.length) - 1;
-      table = (bw.data.levels || [])[level];
+      table = bw.drill(level, st.path);
       if (!table) return null;
       xField = bw.drillDimensions[level];
-      /* 按已选路径过滤。路径上每一项都得算 —— 原来写的是 i < level,
-         而 level = path.length - 1,正好把最后点的那一项漏掉:点进「北京大区」,
-         过滤一次都没跑,看到的还是全国的主管。 */
-      rows = table.rows.filter(function (r) {
-        for (var i = 0; i < st.path.length; i++) {
-          var ci = colIndex(table, st.path[i].dimension);
-          if (ci < 0) continue;
-          if (String(r[ci]) !== String(st.path[i].value)) return false;
-        }
-        return true;
-      });
+      rows = table.rows;
     } else {
       table = bw.data.base;
       if (!table) return null;
@@ -181,12 +174,12 @@
 
     /* 一遍过把行分好三份索引:按 x 轴分组、按系列分组、以及「x 轴 × 系列」。
        下面排序和造系列都直接查表,不再反复 filter 全表。 */
-    var grouped = {}; var labelOrder = [];
-    var bySeries = {}; var seriesOrder = [];
-    var byLabelSeries = {};
+    var grouped = Object.create(null); var labelOrder = [];
+    var bySeries = Object.create(null); var seriesOrder = [];
+    var byLabelSeries = Object.create(null);
     view.rows.forEach(function (r) {
       var label = String(r[xi] == null ? "NULL" : r[xi]);
-      if (!grouped[label]) { grouped[label] = []; labelOrder.push(label); byLabelSeries[label] = {}; }
+      if (!grouped[label]) { grouped[label] = []; labelOrder.push(label); byLabelSeries[label] = Object.create(null); }
       grouped[label].push(r);
       if (!seriesIdx.length) return;
       var k = seriesKey(r);
@@ -421,6 +414,7 @@
       });
       body.appendChild(crumbs);
     }
+    if (!view.rows.length) { body.appendChild(stateBox("当前筛选范围内暂无数据")); return; }
     // 切换器
     var chartOpt = bw.widget.options.chart || {};
     if (view.switching) {
@@ -739,7 +733,8 @@
 
     var bar = el("div", "dash-x-tabbar");
     var pane = el("div", "dash-x-tabpane");
-    var active = tabs[0].id;
+    var state = stateOf(w.id);
+    var active = state.tab || tabs[0].id;
 
     function paint() {
       clearNode(pane);
@@ -759,6 +754,7 @@
         b.textContent = tab.label || "Tab";
         b.onclick = function () {
           active = tab.id;
+          state.tab = active;
           Array.prototype.forEach.call(bar.children, function (n) { n.className = ""; });
           b.className = "on";
           paint();
@@ -772,90 +768,92 @@
     paint();
   }
 
-  /**
-   * 组件级筛选器。数据全在这个文件里,所以离线端筛选就是把行过滤一遍再重画 ——
-   * 不用回数据库。取值也是从烘进来的数据里现算的。
-   *
-   * 控件用的是 filterControls.runtime.js 里那两个(V1MultiSelect / DateRangePicker 的
-   * 原生 JS 版),结构、类名、样式都跟看板上的一样 —— 用户要的是「和软件里一样」,
-   * 不是「差不多」。哪些字段算日期也不在这儿猜,是烘数据时用 isTimeField 定好的。
-   *
-   * 只对「烘进来的表里真有这一列」的字段给筛选框:组件按大区分组的话,数据里就没有
-   * 网点名称那一列,拿它筛是筛不出来的 —— 与其给个点了没反应的框,不如不给。
-   */
-  function renderFilters(bw, onChange) {
-    var w = bw.widget;
-    var base = bw.data && bw.data.base;
-    var controls = window.__DASH_CONTROLS__;
-    if (!w.filtersEnabled || !(w.filterFields || []).length || !base || !controls) return null;
+  // A tab can unmount and re-mount the same card. Keep the selected values
+  // alongside its drill path, and reconstruct the controls from that state.
+  var snapshots = window.__DASH_SNAPSHOT__;
+  function renderFilters(bw, body, draw) {
+    var w = bw.widget, base = bw.data.base, controls = window.__DASH_CONTROLS__;
+    var st = stateOf(w.id);
+    if (!st.filters) {
+      st.filters = Object.create(null);
+      st.path = bw.path || [];
+    }
+    var state = st.filters;
+    function update() {
+      st.page = 0;
+      st.sort = null;
+      draw(state);
+    }
+    if (!base || !w.filtersEnabled || !controls || bw.fixedView) { draw(state); return; }
     var labels = bw.dimensionLabels || {};
     var dateFields = bw.dateFilterFields || [];
-    var scope = (DATA.scope || {});
-    var state = {};
     var bar = el("div", "dash-component-filters");
-    var any = false;
-
-    w.filterFields.forEach(function (field) {
-      var ci = base.columns.indexOf(field);
-      if (ci < 0) return;
-      var values = [], seen = {};
-      base.rows.forEach(function (r) {
-        var v = r[ci] == null ? "" : String(r[ci]);
-        if (v && !seen[v]) { seen[v] = 1; values.push(v); }
-      });
-      if (!values.length) return;
-      values.sort(function (a, b) { return a.localeCompare(b, "zh-CN", { numeric: true }); });
-      any = true;
-
-      if (dateFields.indexOf(field) >= 0) {
-        // 日期:跟看板顶部同一个区间控件(今天/近 7 天/本月这些快捷项都在)。
-        var wrapD = el("span", "dash-component-date");
-        wrapD.appendChild(controls.dateRange({
-          start: scope.start || values[0],
-          end: scope.end || values[values.length - 1],
-          onChange: function (from, to2) { state[field] = { from: from, to: to2 }; onChange(state); },
-        }));
-        bar.appendChild(wrapD);
+    var initial = bw.initial || {};
+    var hasCalendar = false;
+    var limit = bw.range || DATA.scope;
+    (w.filterFields || []).forEach(function (name) {
+      var isDate = dateFields.indexOf(name) >= 0;
+      var field = isDate ? (bw.filterPlan ? bw.filterPlan.day : bw.dayField) : name;
+      if (!isDate && bw.filterPlan && bw.filterPlan.fields.indexOf(name) < 0) return;
+      if (!field || (base.columns.indexOf(field) < 0 && !isDate)) return;
+      if (isDate && !bw.filterPlan && base.columns.indexOf(field) < 0) return;
+      if (isDate) {
+        if (hasCalendar) return;
+        hasCalendar = true;
+        var wrap = el("span", "dash-component-date");
+        var days = limit ? [] : snapshots.choices(base, field);
+        var start = limit ? limit.start : (days[0] || "").slice(0, 10);
+        var end = limit ? limit.end : (days[days.length - 1] || "").slice(0, 10);
+        if (!(field in state) && initial.start && initial.end) state[field] = { from: initial.start, to: initial.end };
+        function paint() {
+          wrap.textContent = "";
+          var picked = state[field];
+          wrap.appendChild(controls.dateRange({
+            start: picked ? picked.from : start, end: picked ? picked.to : end,
+            onChange: function (from, to) {
+              state[field] = { from: from, to: to };
+              paint(); update();
+            },
+          }));
+          if (picked) {
+            var reset = btn("×", function () { state[field] = null; paint(); update(); });
+            reset.title = "清除组件日期筛选";
+            reset.setAttribute("aria-label", reset.title);
+            reset.className = "dash-x-reset";
+            wrap.appendChild(reset);
+          }
+          if (picked && limit) {
+            var lo = picked.from > start ? picked.from : start;
+            var hi = picked.to < end ? picked.to : end;
+            if (lo !== picked.from || hi !== picked.to) {
+              var hint = el("small");
+              hint.textContent = lo > hi ? "日期无交集" : "实际 " + lo + " — " + hi;
+              wrap.appendChild(hint);
+            }
+          }
+        }
+        paint();
+        bar.appendChild(wrap);
         return;
       }
-
+      if (!(field in state)) {
+        var saved = (initial.selections || {})[field];
+        state[field] = Array.isArray(saved) ? saved : [];
+      }
+      var values = snapshots.choices(base, field);
       var wrapS = el("span", "dash-component-select");
       wrapS.appendChild(controls.multiSelect({
-        ariaLabel: labels[field] || field,
-        placeholder: labels[field] || field,
+        ariaLabel: labels[field] || field, placeholder: labels[field] || field,
         options: values.map(function (v) { return { value: v, label: v }; }),
-        values: [],
-        searchable: values.length > 12,
-        onChange: function (picked) { state[field] = picked; onChange(state); },
+        values: state[field], searchable: values.length > 12,
+        onChange: function (picked) { state[field] = picked; update(); },
       }));
       bar.appendChild(wrapS);
     });
-
-    return any ? bar : null;
+    if (bar.children.length) body.parentNode.insertBefore(bar, body);
+    draw(state);
   }
 
-  /** 按筛选条件过滤烘进来的行,产出一份「看起来一样、只是少了些行」的组件。 */
-  function filtered(bw, state) {
-    var base = bw.data && bw.data.base;
-    if (!base) return bw;
-    var rows = base.rows.filter(function (r) {
-      for (var field in state) {
-        var ci = base.columns.indexOf(field);
-        if (ci < 0) continue;
-        var v = r[ci] == null ? "" : String(r[ci]);
-        var want = state[field];
-        if (!want) continue;
-        // 多选:一个没选 = 不筛(跟看板上一样,空表示全部)。
-        if (Array.isArray(want)) { if (want.length && want.indexOf(v) < 0) return false; continue; }
-        if (want.from && v < want.from) return false;
-        if (want.to && v > want.to) return false;
-      }
-      return true;
-    });
-    var copy = Object.assign({}, bw);
-    copy.data = Object.assign({}, bw.data, { base: Object.assign({}, base, { rows: rows }) });
-    return copy;
-  }
 
   function renderWidget(bw) {
     var w = bw.widget;
@@ -890,9 +888,13 @@
 
     if (w.type === "container") { renderContainer(bw, body); if (w.footnote) { var cf = el("div", "dash-x-foot"); cf.textContent = w.footnote; card.appendChild(cf); } return card; }
     if (bw.note) { body.appendChild(stateBox(bw.note)); return card; }
-    var draw = function (view) {
+    var draw = function (state) {
       clearNode(body);
       try {
+        var view = snapshots.view(bw, state);
+        if (view.data.base && !view.data.base.rows.length && !stateOf(w.id).path.length) {
+          body.appendChild(stateBox("当前筛选范围内暂无数据")); return;
+        }
         if (w.type === "text") renderText(view, body);
         else if (w.type === "image") renderImage(view, body);
         else if (w.type === "gauge") renderGauge(view, body);
@@ -902,9 +904,12 @@
         else renderChart(view, body);
       } catch (e) { body.appendChild(stateBox("渲染出错:" + String(e))); }
     };
-    var bar = renderFilters(bw, function (state) { draw(filtered(bw, state)); });
-    if (bar) card.insertBefore(bar, body);
-    draw(bw);
+    if (bw.notice) {
+      var note = el("div", "dash-x-note");
+      note.textContent = bw.notice; card.insertBefore(note, body);
+    }
+    try { renderFilters(bw, body, draw); }
+    catch (e) { body.appendChild(stateBox("无法还原筛选条件，请重新导出")); }
     if (w.footnote) { var foot = el("div", "dash-x-foot"); foot.textContent = w.footnote; card.appendChild(foot); }
     return card;
   }
@@ -919,13 +924,21 @@
     if (DATA.description) { var d = el("p", null); d.textContent = DATA.description; h.appendChild(d); }
     header.appendChild(h);
     var meta = el("div", "dash-x-meta");
-    meta.textContent = "数据范围 " + (DATA.scope ? (DATA.scope.start + " — " + DATA.scope.end) : "");
+    meta.textContent = "数据范围 " + (DATA.scope ? (DATA.scope.start + " — " + DATA.scope.end) : "全部日期");
     meta.appendChild(document.createElement("br"));
     var generated = el("span", "gen");
     generated.textContent = "导出于 " + (DATA.generatedAt ? DATA.generatedAt.slice(0, 19).replace("T", " ") : "") + " · 离线快照";
     meta.appendChild(generated);
     header.appendChild(meta);
     root.appendChild(header);
+    var applied = (DATA.filters || []).filter(function (f) { return f.defaultValue; });
+    if (applied.length) {
+      var bounds = el("div", "dash-x-scope");
+      bounds.textContent = applied.map(function (f) {
+        return (f.title || f.field) + " " + (f.kind === "text" ? "包含 " : "") + f.defaultValue.split(String.fromCharCode(1)).join("、");
+      }).join(" · ");
+      root.appendChild(bounds);
+    }
 
     var grid = el("div", "dash-x-grid");
     // 按视觉位置(先上后左)排序:桌面端用的是显式 grid 定位、顺序无所谓,

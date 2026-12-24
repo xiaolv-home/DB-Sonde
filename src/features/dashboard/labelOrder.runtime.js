@@ -10,6 +10,32 @@
  *   「只看前几名」(topN)是另一回事:它先按指标挑出前几名,再由这里决定这几名怎么排。
  */
 (function () {
+  var labels = new Intl.Collator("zh-CN", { numeric: true });
+  // Nulls always come last, including a descending Top N over negative amounts.
+  function compareTableValues(a, b, dir) {
+    var emptyA = a == null || a === "", emptyB = b == null || b === "";
+    if (emptyA || emptyB) return emptyA === emptyB ? 0 : emptyA ? 1 : -1;
+    if (a === b) return 0;
+    var sign = dir === "desc" ? -1 : 1;
+    var na = Number(a), nb = Number(b);
+    if (!isFinite(na) || !isFinite(nb)) {
+      if (isFinite(na) !== isFinite(nb)) return sign * (isFinite(na) ? -1 : 1);
+      return sign * labels.compare(String(a), String(b));
+    }
+    if (na !== nb) return sign * (na - nb);
+    // Distinct BIGINT/DECIMAL strings can round to the same JS number.
+    var plain = /^([+-]?)(\d+)(?:\.(\d+))?$/;
+    var left = plain.exec(String(a)), right = plain.exec(String(b));
+    if (!left || !right) return 0;
+    var x = left[2].replace(/^0+/, ""), y = right[2].replace(/^0+/, "");
+    var dx = (left[3] || "").replace(/0+$/, ""), dy = (right[3] || "").replace(/0+$/, "");
+    if (!x && !dx && !y && !dy) return 0;
+    var negative = left[1] === "-";
+    if (negative !== (right[1] === "-")) return sign * (negative ? -1 : 1);
+    var cmp = x.length - y.length || (x === y ? (dx === dy ? 0 : dx < dy ? -1 : 1) : x < y ? -1 : 1);
+    return sign * (negative ? -cmp : cmp);
+  }
+
   /**
    * @param labels     分类值(已按 topN 挑过)
    * @param spec       { dimension: "asc"|"desc"|"", metric: { dir, valueOf } | null }
@@ -21,7 +47,7 @@
     if (!spec) return out;
     if (spec.metric && typeof spec.metric.valueOf === "function") {
       var sign = spec.metric.dir === "asc" ? 1 : -1;
-      var cache = {};
+      var cache = Object.create(null);
       out.forEach(function (l) { cache[l] = spec.metric.valueOf(l); });
       out.sort(function (a, b) {
         var va = cache[a], vb = cache[b];
@@ -77,5 +103,5 @@
 
   /* 挂 globalThis 而不是 window:浏览器里两者是同一个,而 Node 里(跑测试、打包时
      把组件搬进 Node 执行)没有 window —— 用 window 会直接 ReferenceError。 */
-  globalThis.__DASH_ORDER__ = { orderLabels: orderLabels, orderSpecOf: orderSpecOf };
+  globalThis.__DASH_ORDER__ = { orderLabels: orderLabels, orderSpecOf: orderSpecOf, compareTableValues: compareTableValues };
 })();

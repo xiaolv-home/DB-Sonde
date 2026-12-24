@@ -10,7 +10,7 @@ import { splitSqlStatements, stripLeadingComments } from "../../lib/sql";
 import { api } from "../../lib/api";
 import type { DbKind } from "../../types";
 import type { Dataset, DatasetField } from "./domain";
-import { buildDatasetSql, inferRole, normalizeDataset } from "./domain";
+import { buildDatasetSql, inferRole, joinColumnAlias, normalizeDataset } from "./domain";
 
 function datasetReadSql(dataset: Dataset, kind: DbKind | undefined): string {
   requireReadOnlyAnalysis(kind);
@@ -64,14 +64,17 @@ async function probeColumns(dataset: Dataset, kind: DbKind | undefined): Promise
     ].filter((t) => t.table);
     if (tables.length === 0) throw new Error("还没选表");
 
-    const seen = new Set<string>();
+    const seen = new Set(derivedFields(dataset).map(field => field.name));
     const fields: DatasetField[] = [];
     for (const { alias, table } of tables) {
       const columns = await api.listColumns(dataset.connectionId, dataset.database ?? "", "", table);
+      if (!columns.length) throw new Error("没有读到「" + table + "」的字段，请检查表名和权限");
       for (const column of columns) {
         // 撞名的列改名,原名留在 column 里,取数照旧按原名引用。
-        const name = seen.has(column.name) ? `${alias}_${column.name}` : column.name;
-        seen.add(column.name);
+        const base = seen.has(column.name) ? joinColumnAlias(alias, column.name) : column.name;
+        let name = base;
+        for (let n = 2; seen.has(name); n++) name = base + "_" + n;
+        seen.add(name);
         const previous = previousByKey.get(`${alias}.${column.name}`);
         fields.push(previous
           ? { ...previous, name, type: column.dataType ?? previous.type }
@@ -90,6 +93,7 @@ async function probeColumns(dataset: Dataset, kind: DbKind | undefined): Promise
 
   const sql = datasetReadSql(dataset, kind);
   const result = await api.runReadOnlyQuery(dataset.connectionId, dataset.database, sql, 1);
+  if (!result.columns.length) throw new Error("查询没有返回字段，请检查 SQL");
   return result.columns.map((column) => {
     const previous = previousByKey.get(`.${column.name}`);
     return previous

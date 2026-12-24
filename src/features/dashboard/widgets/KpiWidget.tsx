@@ -32,7 +32,7 @@ export default function KpiWidget({ widget, rows, resolvedMetrics, secondaryMetr
   const align = ko.contentAlign ?? "left";
   // 字号:用户显式设了就用固定值;未设则留空,交给 CSS 的响应式 clamp(随卡宽自适应,窄卡不截断)。
   const valueStyle = { color: readableColor(ko.valueColor, appearanceBackground(widget.options.appearance)) || undefined, fontSize: ko.valueSize };
-  const labelStyle = { fontSize: ko.labelSize ?? 12 };
+  const labelStyle = { fontSize: ko.labelSize ?? "var(--fs-12)" };
 
   // 涨跌% = (当前 - 对比期) / 对比期 × 100;对比期缺失/为 0、或指标不随日期变化时返回 null(显示 --)。
   const changePct = (metric: ResolvedDashboardMetric, past?: QueryResult): number | null => {
@@ -62,13 +62,13 @@ export default function KpiWidget({ widget, rows, resolvedMetrics, secondaryMetr
         <strong aria-label={metric.name + " " + value} style={valueStyle} title={value}>{value}</strong>
         {ko.labelPosition !== "above" && label}
         {ko.showComparison && (
-          <div className={`dash-kpi-compare layout-${ko.comparisonLayout ?? "inline"}`} style={{ fontSize: ko.comparisonFontSize ?? 11 }}>
+          <div className={`dash-kpi-compare layout-${ko.comparisonLayout ?? "inline"}`} style={{ fontSize: ko.comparisonFontSize ?? "var(--fs-11)" }}>
             <small className={(period ?? 0) >= 0 ? "up" : ""}>{comparisonText(period, "环比", widget.options.percentDecimals ?? 1)}</small>
             <small className={(year ?? 0) >= 0 ? "up" : ""}>{comparisonText(year, "同比", widget.options.percentDecimals ?? 1)}</small>
           </div>
         )}
         {ko.showSecondary && secondaryMetrics.length > 0 && (
-          <div className="dash-kpi-secondary" style={{ fontSize: ko.secondarySize ?? 13 }}>
+          <div className="dash-kpi-secondary" style={{ fontSize: ko.secondarySize ?? "var(--fs-13)" }}>
             {secondaryMetrics.map((sm) => <span key={sm.key}>{sm.name} <b>{scaledText(aggregate(rows, sm), sm.decimals, sm.unit, widget.options.numberFormat, grouping)}</b></span>)}
           </div>
         )}

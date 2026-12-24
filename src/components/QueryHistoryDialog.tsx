@@ -1,3 +1,5 @@
+import { hasRunningTask, isUnsavedTab } from "../lib/workspaceSession";
+import { usePreferences } from "../store/preferences";
 import { useDismissTransition } from "../hooks/useDismissTransition";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -52,8 +54,8 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
   const { t } = useI18n();
   const [entries, setEntries] = useState<QueryHistoryEntry[]>([]);
   const [query, setQuery] = useState("");
-  const [connScope, setConnScope] = useState<"all" | "current">("all");
-  const [status, setStatus] = useState<"all" | "ok" | "error">("all");
+  const [connScope, setConnScope] = useState<"all" | "current">(() => currentConnId ? usePreferences.getState().historyScope : "all");
+  const [status, setStatus] = useState<"all" | "ok" | "error">(() => usePreferences.getState().historyStatus);
   const historyWarning = () => useApp.getState().showToast({ kind: "warn", text: t("history.failure") });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const { askConfirm, confirmDialog } = useConfirm();
@@ -97,38 +99,48 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
     [filtered, selectedId],
   );
 
-  const fillIntoCurrentTab = (entry: QueryHistoryEntry) => {
+  const restore = async (entry: QueryHistoryEntry, replace: boolean) => {
     const state = useApp.getState();
-    const tab = currentTabId ? state.tabs.find((item) => item.id === currentTabId) : undefined;
-    if (tab && tab.kind === "query") {
-      state.updateSql(tab.id, entry.sql);
-      if (entry.database && tab.connId === entry.connId && state.autocommit[tab.connId] !== false && !tab.running) {
-        state.setTabDatabase(tab.id, entry.database);
-      }
-      state.setActiveTab(tab.id);
-      state.showToast({ kind: "success", text: t("history.filled") });
-      onClose();
+    const current = replace ? state.tabs.find(item => item.id === currentTabId) : undefined;
+    const tab = current?.kind === "query" ? current : undefined;
+    if (tab && (hasRunningTask(tab) || state.dirtyTabs[tab.id])) {
+      state.showToast({ kind: "warn", text: t("history.busy") });
       return;
     }
-    openAsNewTab(entry);
-  };
+    const find = (id?: string) => state.connections.find(c => c.id === id);
+    const target = tab ? find(tab.connId) : find(entry.connId) ?? find(currentConnId) ?? state.connections[0];
+    if (!target) {
+      state.showToast({ kind: "warn", text: t(tab ? "connection.missing" : "query.addConnectionFirst") });
+      return;
+    }
+    const manual = state.autocommit[target.id] === false;
+    const original = entry.connId === target.id;
+    const database = original && entry.database && !(tab && manual) ? entry.database : tab?.database;
+    const risks = [];
+    if (tab && tab.sql !== entry.sql && isUnsavedTab(tab, state)) risks.push(t("history.replaceDraft"));
+    if (!original || (entry.database ?? "") !== (database ?? "")) {
+      risks.push(t("history.differentTarget", { target: [target.name, database].filter(Boolean).join(" / ") }));
+    }
+    if (entry.sql.endsWith("\n-- [truncated]")) risks.push(t("history.incomplete"));
+    const label = t(tab ? "query.historyFillCurrent" : "query.historyOpenNew");
+    if (risks.length && !await askConfirm(risks.join("\n\n"), label, label)) return;
 
-  const openAsNewTab = (entry: QueryHistoryEntry) => {
-    const state = useApp.getState();
-    const targetConn = state.connections.some((c) => c.id === entry.connId)
-      ? entry.connId
-      : currentConnId ?? state.connections[0]?.id ?? "";
-    if (!targetConn) {
-      state.showToast({ kind: "warn", text: t("query.addConnectionFirst") });
+    const latest = useApp.getState();
+    if (!latest.connections.includes(target) || (latest.autocommit[target.id] === false) !== manual ||
+        (tab && (!latest.tabs.includes(tab) || latest.dirtyTabs[tab.id]))) {
+      latest.showToast({ kind: "warn", text: t("history.targetChanged") });
       return;
     }
-    state.openQueryTab({
-      connId: targetConn,
-      database: entry.database,
-      sql: entry.sql,
-      title: t("query.title"),
-    });
-    onClose();
+    if (tab) {
+      if (database && database !== tab.database) latest.setTabDatabase(tab.id, database);
+      latest.updateSelection(tab.id, "");
+      latest.updateSql(tab.id, entry.sql);
+      latest.setActiveTab(tab.id);
+      latest.showToast({ kind: "success", text: t("history.filled") });
+    } else {
+      latest.openQueryTab({ connId: target.id, database, sql: entry.sql, title: t("query.title") });
+    }
+    dismiss();
   };
 
   const copySql = async (sql: string) => {
@@ -157,7 +169,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
         <div className="modal-head" style={{ gap: 10 }}>
           <History size={16} style={{ color: "var(--accent)" }} />
           <h3>{t("query.historyTitle")}</h3>
-          <span className="muted" style={{ fontSize: 12 }}>
+          <span className="muted" style={{ fontSize: "var(--fs-12)" }}>
             {filtered.length} / {entries.length}
           </span>
           <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
@@ -245,7 +257,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                   <div
                     key={item.id}
                     onClick={() => setSelectedId(item.id)}
-                    onDoubleClick={() => fillIntoCurrentTab(item)}
+                    onDoubleClick={() => void restore(item, true)}
                     style={{
                       padding: "8px 10px",
                       borderRadius: 8,
@@ -257,7 +269,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                       gap: 4,
                     }}
                   >
-                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11.5, color: "var(--text-3)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: "var(--fs-11-5)", color: "var(--text-3)" }}>
                       {item.status === "ok" ? (
                         <CheckCircle2 size={12} style={{ color: "var(--green)", flex: "0 0 auto" }} />
                       ) : (
@@ -272,7 +284,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                     <div
                       className="mono"
                       style={{
-                        fontSize: 12,
+                        fontSize: "var(--fs-12)",
                         color: "var(--text)",
                         overflow: "hidden",
                         textOverflow: "ellipsis",
@@ -281,7 +293,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                     >
                       {preview}
                     </div>
-                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 11, color: "var(--text-3)" }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: 8, fontSize: "var(--fs-11)", color: "var(--text-3)" }}>
                       <span>
                         <Clock size={10} style={{ verticalAlign: "-1px", marginRight: 3 }} />
                         {item.elapsedMs} ms
@@ -296,7 +308,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
 
             {selected && (
               <div style={{ display: "flex", flexDirection: "column", minHeight: 0, padding: 14, gap: 10 }}>
-                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: 12 }}>
+                <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap", fontSize: "var(--fs-12)" }}>
                   <span className="conn-pill">
                     <Database size={12} />
                     {selected.connName}
@@ -316,11 +328,11 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                     <button className="btn sm" onClick={() => void copySql(selected.sql)}>
                       <Copy size={13} /> {t("history.copy")}
                     </button>
-                    <button className="btn sm" onClick={() => openAsNewTab(selected)}>
+                    <button className="btn sm" onClick={() => void restore(selected, false)}>
                       <FilePlus2 size={13} /> {t("query.historyOpenNew")}
                     </button>
                     {currentTabId && (
-                      <button className="btn sm primary" onClick={() => fillIntoCurrentTab(selected)}>
+                      <button className="btn sm primary" onClick={() => void restore(selected, true)}>
                         <Replace size={13} /> {t("query.historyFillCurrent")}
                       </button>
                     )}
@@ -338,7 +350,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                     background: "var(--surface-2)",
                     border: "1px solid var(--border)",
                     overflow: "auto",
-                    fontSize: 12.5,
+                    fontSize: "var(--fs-12-5)",
                     lineHeight: 1.6,
                     whiteSpace: "pre-wrap",
                     wordBreak: "break-word",
@@ -356,7 +368,7 @@ export default function QueryHistoryDialog({ currentConnId, currentTabId, onClos
                       background: "color-mix(in srgb, var(--red) 10%, var(--surface-2))",
                       border: "1px solid color-mix(in srgb, var(--red) 30%, var(--border))",
                       color: "var(--red)",
-                      fontSize: 12,
+                      fontSize: "var(--fs-12)",
                       maxHeight: 110,
                       overflow: "auto",
                       whiteSpace: "pre-wrap",

@@ -11,6 +11,7 @@ export function isSavedQueries(value: unknown): boolean {
   return value.every(item => {
     if (!isRecord(item) || typeof item.id !== "string" || !item.id || ids.has(item.id) ||
         typeof item.name !== "string" || typeof item.sql !== "string" || !optionalString(item.connId) || !optionalString(item.database) ||
+        (item.readOnly !== undefined && typeof item.readOnly !== "boolean") ||
         !(item.updatedAt === undefined || typeof item.updatedAt === "number" && Number.isFinite(item.updatedAt))) return false;
     ids.add(item.id);
     return true;

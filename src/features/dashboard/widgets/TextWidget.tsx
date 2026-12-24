@@ -15,7 +15,7 @@ export default function TextWidget({ widget }: { widget: DashboardWidget }) {
   const justify = tx.verticalAlign === "top" ? "flex-start" : tx.verticalAlign === "bottom" ? "flex-end" : "center";
   const style: CSSProperties = {
     fontFamily: family,
-    fontSize: tx.fontSize ?? 20,
+    fontSize: tx.fontSize ?? "var(--fs-20)",
     fontWeight: tx.fontWeight ?? 500,
     lineHeight: `${tx.lineHeight ?? 150}%`,
     textAlign: tx.align ?? "left",

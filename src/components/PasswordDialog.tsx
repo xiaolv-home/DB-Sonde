@@ -59,7 +59,7 @@ export default function PasswordDialog({ connectionId }: { connectionId: string 
               autoComplete="off"
               onChange={(event) => setPassword(event.target.value)}
             />
-            <div className="muted" style={{ marginTop: 8, fontSize: 12, lineHeight: 1.5 }}>
+            <div className="muted" style={{ marginTop: 8, fontSize: "var(--fs-12)", lineHeight: 1.5 }}>
               {t("passwordPrompt.help")}
             </div>
           </div>

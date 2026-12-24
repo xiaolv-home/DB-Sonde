@@ -16,6 +16,8 @@ import { useI18n } from "../../../hooks/useI18n";
 import { useDatasets } from "../../datasets/datasetsStore";
 import { isTimeField, type Dataset } from "../../datasets/domain";
 import { useFieldValues } from "../useFieldValues";
+import { emptyDates, intersectDates } from "../dateWindow";
+import { defaultMetricScope } from "../../metrics/queryPlan";
 import DateRangePicker from "../components/DateRangePicker";
 import { isStaticWidget, type DashboardKpiOptions, type DashboardWidget, type DashboardWidgetType } from "../domain";
 import Shelf, { FieldIcon, type FieldValuesPort } from "./Shelf";
@@ -49,7 +51,7 @@ export function absorbLegacyLocks(widget: DashboardWidget): DashboardWidget {
 export default function Inspector({ widget: raw, scope, onChange, onDelete, onDataset }: {
   widget?: DashboardWidget;
   /** 看板的数据日期 —— 锁定日期时的默认起止。 */
-  scope: { start: string; end: string };
+  scope?: { start: string; end: string };
   onChange: (widget: DashboardWidget) => void;
   onDelete: (id: string) => void;
   onDataset: (id: string) => void;
@@ -100,7 +102,7 @@ export default function Inspector({ widget: raw, scope, onChange, onDelete, onDa
           </>
         )}
         {(!isData || tab === "style") && <StylePanel key={widget.id} widget={widget} dataset={dataset} onChange={onChange} />}
-        {isData && tab === "interact" && <InteractTab widget={widget} dataset={dataset} onChange={onChange} />}
+        {isData && tab === "interact" && <InteractTab load={values.load} widget={widget} dataset={dataset} onChange={onChange} />}
       </div>
     </>
   );
@@ -162,7 +164,7 @@ function TypePicker({ widget, dataset, onChange }: WidgetSettings) {
 
 function DataTab({ widget, dataset, values, scope, onChange }: WidgetSettings & {
   values: FieldValuesPort;
-  scope: { start: string; end: string };
+  scope?: { start: string; end: string };
 }) {
   if (!dataset) {
     return (
@@ -173,6 +175,7 @@ function DataTab({ widget, dataset, values, scope, onChange }: WidgetSettings & 
     );
   }
   const lock = widget.options.lockedScope;
+  const effective = intersectDates(scope, lock);
   const dateMode = lock?.start && lock?.end ? "lock" : "follow";
   const hasTime = dataset.fields.some((f) => !f.hidden && isTimeField(f));
   const setLock = (next?: { start?: string; end?: string }) =>
@@ -189,13 +192,15 @@ function DataTab({ widget, dataset, values, scope, onChange }: WidgetSettings & 
       ))}
 
       {(hasTime || canLimit) && (
-        <Section id="data-range" title="显示范围" defaultOpen={false} aside={rangeSummary}>
+        <Section id="data-range" title="取数范围" defaultOpen={false} aside={rangeSummary}>
           {hasTime && (
             <div className="st-block">
               <div className="st-block-head"><CalendarRange size={13} />日期范围</div>
-              <Seg size="sm" value={dateMode} onChange={(v) => setLock(v === "lock" ? { start: scope.start, end: scope.end } : undefined)}
-                options={[{ value: "follow", label: "跟随看板", title: "随看板顶上的「数据日期」变" }, { value: "lock", label: "固定一段", title: "不随看板日期变,查看者也改不了" }]} />
+              <Seg size="sm" value={dateMode} onChange={(v) => setLock(v === "lock" ? scope ?? defaultMetricScope() : undefined)}
+                options={[{ value: "follow", label: "跟随看板", title: "只使用看板的日期限制" }, { value: "lock", label: "固定一段", title: "在看板范围内进一步限定这张组件的日期" }]} />
               {dateMode === "lock" && <div className="st-block-row"><DateRangePicker start={lock!.start!} end={lock!.end!} onChange={(start, end) => setLock({ start, end })} /></div>}
+              <small className="st-hint">{emptyDates(effective) ? "与看板日期无交集，当前组件无数据"
+                : effective ? "可筛日期 " + effective.start + " — " + effective.end : "不限日期"}</small>
             </div>
           )}
 
@@ -215,7 +220,8 @@ function DataTab({ widget, dataset, values, scope, onChange }: WidgetSettings & 
 
 /* ── 交互 ─────────────────────────────────────────────────────────── */
 
-function InteractTab({ widget, dataset, onChange }: {
+function InteractTab({ widget, dataset, onChange, load }: {
+  load: (field: string) => void;
   widget: DashboardWidget;
   dataset?: ReturnType<typeof useDatasets.getState>["datasets"][number];
   onChange: (w: DashboardWidget) => void;
@@ -228,6 +234,7 @@ function InteractTab({ widget, dataset, onChange }: {
   const dims = (dataset?.fields ?? []).filter((f) => !f.hidden && f.role === "dimension");
   const filterFields = widget.filterFields ?? [];
   const toggleViewer = (name: string, on: boolean) => {
+    if (on && name !== "date") load(name);
     const next = on ? [...filterFields, name] : filterFields.filter((f) => f !== name);
     onChange({ ...widget, filterFields: next, filtersEnabled: next.length > 0 });
   };
@@ -242,9 +249,10 @@ function InteractTab({ widget, dataset, onChange }: {
   return (
     <div className="st-interact">
       <Section id="viewer-filters" title="查看者可以筛" aside={filterFields.length ? `${filterFields.length} 项` : "关"}>
-        <p className="st-hint">勾上的字段会在这张卡片顶上出现筛选框,只影响这一张。</p>
+        <p className="st-hint">组件内的筛选只会缩小取数范围，不影响其他组件。</p>
         <div className="st-chipset">
-          {[{ name: "date", label: "日期", time: true }, ...dims.filter((f) => !isTimeField(f)).map((f) => ({ name: f.name, label: f.label || f.name, time: false }))].map((f) => (
+          {[...(dataset?.fields.some(f => !f.hidden && isTimeField(f)) ? [{ name: "date", label: "日期", time: true }] : []),
+            ...dims.filter((f) => !isTimeField(f)).map((f) => ({ name: f.name, label: f.label || f.name, time: false }))].map((f) => (
             <button type="button" key={f.name} className={filterFields.includes(f.name) ? "on" : ""} onClick={() => toggleViewer(f.name, !filterFields.includes(f.name))}>
               {f.time ? <CalendarRange size={12} /> : <FieldIcon field={dims.find((d) => d.name === f.name)} size={12} />}{f.label}
             </button>

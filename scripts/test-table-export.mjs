@@ -5,7 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { PGlite } from '@electric-sql/pglite';
 import { loadSrc } from './lib/load-src.mjs';
 
-const { exportTableData, exportWhere, serializeResult, buildQueryResultXlsxBytes } = loadSrc('table-export', {
+const { buildValueFilter, exportTableData, exportWhere, serializeResult, buildQueryResultXlsxBytes } = loadSrc('table-export', {
+  'src/lib/sql.ts': '{ buildValueFilter }',
   'src/lib/tableExport.ts': '{ exportTableData, exportWhere }',
   'src/lib/export.ts': '{ serializeResult }',
   'src/lib/xlsx.ts': '{ buildQueryResultXlsxBytes }',
@@ -72,6 +73,17 @@ try {
     INSERT INTO sample VALUES (1, 'west', 10.5, '0001'), (2, 'east', 11, '0002'),
       (3, 'east', 19.5, '0003'), (4, 'south', 30, '0004'), (5, 'west', NULL, '0005');
   `);
+  await pg.exec("CREATE TABLE markers (label text, n numeric); INSERT INTO markers VALUES ('A!_%',1.00000000000000001),('A!xy',1),(NULL,NULL)");
+  const matching = async clause => (await pg.query("SELECT label FROM markers WHERE " + clause)).rows.map(r => r.label);
+  assert.deepEqual(await matching(buildValueFilter('postgres','label','!_%','like')), ['A!_%']);
+  assert.deepEqual(await matching(buildValueFilter('postgres','n','1.00000000000000001','=','numeric')), ['A!_%']);
+  assert.deepEqual(await matching(buildValueFilter('postgres','n','00000','like')), ['A!_%']);
+  assert.deepEqual(await matching(buildValueFilter('postgres','label',null,'=')), [null]);
+  assert.throws(() => buildValueFilter('postgres','label',null,'>'), /NULL/);
+  const pattern = exportWhere('postgres', '', [
+    { column: { name: 'n', typeName: 'numeric' }, op: 'LIKE', value: '1.000%' },
+  ]);
+  assert.deepEqual(await matching(pattern), ['A!_%']);
   const source = { kind: 'postgres', database: '', schema: 'public', table: 'sample',
     orderBy: [{ column: 'id', dir: 'desc' }], stableBy: ['id'] };
   const where = exportWhere('postgres', "region='east' OR region='west'", [
@@ -109,4 +121,8 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as book:
   assert.equal(exportWhere('mysql', '', [{ column: { name: 'store`id', typeName: 'BIGINT' }, op: '=', value: '90071992547409931' }]), '`store``id` = 90071992547409931');
   assert.equal(exportWhere('sqlite', '', [{ column: { name: 'name', typeName: 'text' }, op: '=', value: "O'Brien" }]), "\"name\" = 'O''Brien'");
 } finally { await pg.close(); }
+
+for (const count of [undefined, null, '', '  ', 'NaN', '1.2', -1]) {
+  await assert.rejects(run({count, rows: 1}), /行数/);
+}
 console.log('table export ok');

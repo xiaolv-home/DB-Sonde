@@ -7,6 +7,7 @@
  * 每个组件编译出一份 —— 两个组件可以引用同一个数据集却选不同的维度,那是两句不同
  * 的 SQL。编译结果的 id 用组件 id,运行时按组件找自己的那份。
  */
+import { emptyDates, intersectDates } from "./dateWindow";
 import { isSummaryWidget, type DashboardWidget, type DashboardDataset } from "./domain";
 import { isTimeField, type Dataset } from "../datasets/domain";
 import { buildWidgetSql, type AggKind } from "../datasets/widgetQuery";
@@ -20,7 +21,7 @@ function dateFieldOf(dataset: Dataset, widget: DashboardWidget): string | undefi
     return !field?.hidden && isTimeField(field);
   };
   // 组件自己按日期分组的话就用那一列,口径最直观。
-  const bound = (widget.bindings.dimensions ?? []).find(timeNamed);
+  const bound = (widget.bindings.dimensions ?? [widget.bindings.dimension ?? ""]).find(timeNamed);
   if (bound) return bound;
   return dataset.fields.find((f) => !f.hidden && isTimeField(f))?.name;
 }
@@ -44,11 +45,15 @@ export function widgetQueryOf(widget: DashboardWidget, dataset?: Dataset, scope?
   const dimensions = isSummaryWidget(widget.type)
     ? []
     : [...new Set([...analysis, ...(series ? [series] : [])])].filter(keep);
-  // 组件锁了自己的日期范围就用它的,否则跟着看板顶上的数据日期。
-  const start = locked?.start ?? scope?.start;
-  const end = locked?.end ?? scope?.end;
   const dateField = dataset ? dateFieldOf(dataset, widget) : undefined;
+  const range = dateField ? intersectDates(scope, locked) : undefined;
+  // A removed restriction must never turn into an unrestricted read.
+  const missing = (widget.bindings.conditions ?? []).some(c => !!c.field && !keep(c.field))
+    || Object.entries(locked?.filters ?? {}).some(([field, values]) => values.length > 0 && !keep(field))
+    || (!!dataset && !!locked?.start && !!locked.end && !dateField);
   return {
+    dateField,
+    ...(emptyDates(range) || missing ? { emptyScope: true } : {}),
     dimensions,
     grains: widget.bindings.grains,
     measures: (widget.bindings.measures ?? []).filter(keep).map((field) => ({
@@ -59,7 +64,7 @@ export function widgetQueryOf(widget: DashboardWidget, dataset?: Dataset, scope?
     filters: Object.entries(locked?.filters ?? {})
       .filter(([field]) => keep(field))
       .map(([field, values]) => ({ field, values })),
-    ...(dateField && start && end ? { dateRange: { field: dateField, start, end } } : {}),
+    ...(dateField && range ? { dateRange: { field: dateField, ...range } } : {}),
     /* 分了系列就别让 SQL 去 LIMIT:那是按行截断,Top 5 会变成"总共只剩 5 行",
        几条线各被砍掉一截。分系列时的 Top N 是"前 N 个分类",渲染层按分类排完再切。 */
     topN: series || isSummaryWidget(widget.type) ? 0 : widget.options.topN,
@@ -103,7 +108,7 @@ export function resolveWidgetDatasets(
   widgets: DashboardWidget[],
   datasets: Dataset[],
   kindOf: (connectionId: string) => DbKind | undefined,
-  /** 看板顶上的数据日期。组件没锁自己的范围时用它收窄。 */
+  /** 整个看板的数据上限，包含已固定日期的组件。 */
   scope?: { start?: string; end?: string },
   /** 看板文档自带的数据集(导入的 HTML、AI 生成的指标看板)。编译不出来的组件靠它取数,
    *  所以不能直接丢掉 —— 丢了导进来的看板就是一片空白。 */
@@ -188,7 +193,8 @@ export function datasetOf<T extends { id: string }>(
 function signatureOf(item: DashboardDataset): string {
   if (!item.compiledFrom) return JSON.stringify([item.id, item.connectionId, item.database, item.sql,
     item.metricIds, item.metricScope, item.groupBy, item.dimensionLabels, item.fields, item.name]);
-  return [item.id, item.connectionId, item.database ?? "", item.sql, item.compiledFrom.dataset.id,
+  return [item.id, item.connectionId, item.database ?? "", item.sql, item.compiledFrom.query.dateField ?? "",
+    item.compiledFrom.query.dateRange?.start, item.compiledFrom.query.dateRange?.end, item.compiledFrom.dataset.id,
     item.compiledFrom.dataset.updatedAt ?? ""].join("\u0001");
 }
 

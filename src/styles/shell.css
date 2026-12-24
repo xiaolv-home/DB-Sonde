@@ -29,7 +29,7 @@
   padding-right: 14px;
   border-right: 1px solid var(--divider);
   font-weight: 660;
-  font-size: 15px;
+  font-size: var(--fs-15);
   white-space: nowrap;
 }
 .brand-icon {
@@ -344,7 +344,7 @@
   border-radius: 8px;
   background: var(--surface-2);
   color: var(--text);
-  font: 15.5px/1.6 var(--mono);
+  font: var(--fs-15-5)/1.6 var(--mono);
   white-space: pre-wrap;
   word-break: break-word;
   user-select: text;
@@ -378,7 +378,7 @@
   align-items: center;
   gap: 8px;
   color: var(--text-2);
-  font-size: 15.5px;
+  font-size: var(--fs-15-5);
   cursor: default;
 }
 .kind-tabs {
@@ -493,18 +493,20 @@
 }
 
 /* Failure surfaces share the application theme and stay inside their owning feature. */
-.panel-crash { margin: auto; padding: 28px; max-width: 660px; color: var(--text); overflow: auto; font-size: 13px; }
+.panel-crash { margin: auto; padding: 28px; max-width: 660px; color: var(--text); overflow: auto; font-size: var(--fs-13); }
 .panel-crash > svg { color: var(--amber); }
-.panel-crash h3 { margin: 12px 0; font-size: 16px; }
+.panel-crash h3 { margin: 12px 0; font-size: var(--fs-16); }
 .panel-crash p { color: var(--text-2); line-height: 1.65; }
 .panel-crash-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 18px 0; }
 .panel-crash details { color: var(--text-3); }
-.panel-crash pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.panel-crash pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--fs-12); }
 .failed-ai-panel { width: 380px; flex: 0 1 380px; min-width: 240px; display: flex; border-left: 1px solid var(--border); background: var(--surface); }
-.storage-notice { flex: 0 0 auto; border-top: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 12px; }
+.storage-notice { flex: 0 0 auto; border-top: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: var(--fs-12); }
 .storage-notice > summary { display: flex; align-items: center; gap: 8px; padding: 7px 14px; cursor: pointer; }
 .storage-notice > summary > svg { color: var(--amber); }
 .storage-notice > summary > span:last-child { margin-left: auto; color: var(--accent); }
 .storage-notice-body { max-height: 200px; overflow: auto; padding: 0 14px 10px; display: grid; gap: 12px; }
 .storage-notice-body p { margin: 5px 0; line-height: 1.6; }
 .storage-notice-body code { overflow-wrap: anywhere; }
+
+:root[data-status-bar="false"] .app > .statusbar { display: none; }

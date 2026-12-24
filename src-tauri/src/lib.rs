@@ -106,6 +106,7 @@ pub fn run() {
             python::workspace::py_list_files,
             python::workspace::py_read_file,
             python::workspace::workspace_list_files,
+            python::workspace::workspace_save_html,
             python::workspace::py_write_file,
             python::workspace::py_new_file,
             python::workspace::py_delete_file,

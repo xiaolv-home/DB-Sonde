@@ -2,6 +2,7 @@
 // 导出来只剩一张表;数据集模型的度量没带出去,图表拿不到指标定义,画出来一片空白。
 // 这两件事在界面上都要点半天才能发现,所以在这儿直接生成 HTML 检查。
 import assert from 'node:assert/strict';
+import { checkOfflineFilters } from './test-offline-filters.mjs';
 import { build } from 'esbuild';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -17,6 +18,7 @@ try {
     export const api = {
       runReadOnlyQuery: async (_c: string, _d: string, sql: string) => {
         sqls.push(sql);
+        if (globalThis.__readFixture) return globalThis.__readFixture(sql);
         return {
           columns: [{ name: 'product_id' }, { name: 'amount' }],
           rows: [['咖啡', 10], ['轻食', 20]], rowsAffected: null, truncated: false,
@@ -31,6 +33,7 @@ try {
     stdin: {
       contents: `
         export { bakeDashboard } from './src/features/dashboard/export/bake';
+        export { parseDashboardHtml } from './src/features/dashboard/export/htmlImport';
         export { buildDashboardHtml } from './src/features/dashboard/export/htmlExport';
         export { resolveWidgetDatasets } from './src/features/dashboard/resolveDatasets';
         export { sqls } from './src/lib/api';
@@ -264,7 +267,8 @@ try {
     assert(!/SunburstView|ThemeRiverView/.test(html), '按需构建里不该有旭日图/主题河流这些用不到的图');
   }
 
-  console.log('offline export: 30 assertions passed');
+  await checkOfflineFilters(createRequire(import.meta.url)(outfile));
+  console.log('offline export, filtering and drill paths passed');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

@@ -1,3 +1,4 @@
+import { usePreferences } from "../store/preferences";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Ban, Loader2, RefreshCw } from "lucide-react";
 import { api } from "../lib/api";
@@ -61,22 +62,18 @@ function humanTime(sec: number): string {
 
 /** 会话噪音分类 —— 默认折叠掉「看了也没用」的那些。
  *  system:数据库自带的后台/调度线程;replication:云厂商(PolarDB/Aurora)的复制线程;
- *  idle:连着但没干活的空闲连接;self:本面板自己的轮询查询。
+ *  idle:连着但没干活的空闲连接。轮询会话由数据库按会话编号排除。
  *  返回 null = 值得你看(正在执行、事务中空闲等)。 */
-export type NoiseKind = "system" | "replication" | "idle" | "self" | null;
+export type NoiseKind = "system" | "replication" | "idle" | null;
 const NOISE_LABEL: Record<Exclude<NoiseKind, null>, string> = {
   system: "系统线程",
   replication: "复制线程",
   idle: "空闲连接",
-  self: "本工具",
 };
 export function noiseKind(p: Proc, kind: DbKind): NoiseKind {
   const cmd = p.command.toLowerCase();
   const user = p.user.toLowerCase();
   const state = p.state.toLowerCase();
-  const info = p.info.toLowerCase();
-  // 本面板自己的轮询查询,没必要占一行。
-  if (info.includes("information_schema.processlist") || info.includes("pg_stat_activity")) return "self";
   if (kind === "postgres") {
     // 事务中空闲会占锁,必须显示;纯 idle 折叠。
     if (cmd.includes("idle in transaction")) return null;
@@ -101,10 +98,11 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string>();
   const [actionError, setActionError] = useState<string>();
+  const refreshSeconds = usePreferences(s => s.processInterval);
   const [auto, setAuto] = useState(false);
   const [killing, setKilling] = useState<number | null>(null);
   const { askConfirm, confirmDialog } = useConfirm();
-  const [showAll, setShowAll] = useState(false);
+  const [showAll, setShowAll] = useState(() => usePreferences.getState().showSystemProcesses);
   const supported = ["mysql", "mariadb", "postgres"].includes(kind);
   const sequence = useRef(0);
   const inFlight = useRef<number | null>(null);
@@ -176,12 +174,12 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
     return () => { sequence.current++; inFlight.current = null; };
   }, [load]);
 
-  useVisibleInterval(load, auto && active && supported ? 3000 : null);
+  useVisibleInterval(load, auto && active && supported ? refreshSeconds * 1000 : null);
 
   /**
    * 杀一个会话。**先确认,并且把要杀的那个原原本本摆出来**。
    *
-   * 原来是单击即杀。这张表每 3 秒自动刷新一次,而且按"正在执行"和耗时重新排序 ——
+   * 原来是单击即杀。这张表会自动刷新,而且按"正在执行"和耗时重新排序 ——
    * 鼠标悬在「杀死」上的时候行会在脚下移动,点下去杀的可能不是你看的那个。
    * 杀掉的是别人正在跑的 ETL,没法撤销。
    *
@@ -238,7 +236,7 @@ export default function ProcessList({ connId, kind, active = true }: { connId: s
           </label>
         )}
         <label className="proc-auto">
-          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> 每 3 秒自动刷新
+          <input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> 每 {refreshSeconds} 秒自动刷新
         </label>
         <button className="btn ghost sm" disabled={loading} onClick={() => void load()}>
           <RefreshCw size={13} className={loading ? "refresh-icon" : undefined} /> 刷新

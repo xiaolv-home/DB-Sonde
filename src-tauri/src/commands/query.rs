@@ -131,9 +131,11 @@ pub async fn list_processes(state: State<'_, AppState>, conn_id: String) -> AppR
     }).await.map_err(|_| AppError::msg("读取会话超过 10 秒，请稍后刷新；其他页面仍可使用"))?
 }
 
+// Exclude only this request. Matching SQL text also hides other sessions
+// inspecting the process list, including idle transactions holding locks.
 fn process_query(kind: DbKind) -> AppResult<&'static str> {
     match kind {
-        DbKind::Mysql | DbKind::Mariadb => Ok("SELECT ID, USER, HOST, DB, COMMAND, TIME, STATE, LEFT(INFO, 2048) AS INFO FROM information_schema.processlist ORDER BY TIME DESC LIMIT 2001"),
+        DbKind::Mysql | DbKind::Mariadb => Ok("SELECT ID, USER, HOST, DB, COMMAND, TIME, STATE, LEFT(INFO, 2048) AS INFO FROM information_schema.processlist WHERE ID <> CONNECTION_ID() ORDER BY TIME DESC LIMIT 2001"),
         DbKind::Postgres => Ok("SELECT pid AS \"ID\", usename AS \"USER\", host(client_addr) AS \"HOST\", datname AS \"DB\", state AS \"COMMAND\", COALESCE(EXTRACT(EPOCH FROM (now() - query_start))::int, 0) AS \"TIME\", wait_event AS \"STATE\", LEFT(query, 2048) AS \"INFO\" FROM pg_stat_activity WHERE pid <> pg_backend_pid() ORDER BY query_start NULLS LAST LIMIT 2001"),
         _ => Err(AppError::msg("此数据库不支持进程管理")),
     }
@@ -284,4 +286,17 @@ pub async fn run_statements(
     }
     let (_kind, pool) = pool_for_database(&state, &conn_id, database.as_deref()).await?;
     db::run_statements(&pool, &statements, &expect).await
+}
+
+#[cfg(test)]
+mod process_tests {
+    use super::*;
+
+    #[test]
+    fn process_list_excludes_only_the_polling_session() {
+        for kind in [DbKind::Mysql, DbKind::Mariadb] {
+            assert!(process_query(kind).unwrap().contains("WHERE ID <> CONNECTION_ID()"));
+        }
+        assert!(process_query(DbKind::Postgres).unwrap().contains("WHERE pid <> pg_backend_pid()"));
+    }
 }

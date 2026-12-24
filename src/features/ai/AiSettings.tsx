@@ -122,13 +122,13 @@ function BuiltinEngine() {
         </div>
       )}
       {model && (
-        <div style={{ fontSize: 12, color: "var(--text-2)" }}>
+        <div style={{ fontSize: "var(--fs-12)", color: "var(--text-2)" }}>
           {t("engineModelFound", { name: model, size: formatSize(status?.modelSize ?? null) })}
         </div>
       )}
       {ready ? (
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--green)", fontSize: 13 }}>
+          <span style={{ display: "inline-flex", alignItems: "center", gap: 6, color: "var(--green)", fontSize: "var(--fs-13)" }}>
             <CircleCheck size={15} /> {t("engineReady", { url: status?.baseUrl ?? "" })}
           </span>
           <button className="btn sm" onClick={() => void stop()}>

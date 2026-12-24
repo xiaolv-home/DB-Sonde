@@ -2,7 +2,10 @@
 import assert from 'node:assert/strict';
 import { loadSrc } from './lib/load-src.mjs';
 
-const { serializeResult } = loadSrc('result-export', { 'src/lib/export.ts': '{ serializeResult }' });
+const { serializeResult, defaults, parseDelimitedRecords } = loadSrc('result-export', {
+  'src/lib/export.ts': '{ serializeResult }', 'src/lib/preferenceModel.ts': '{ defaults }',
+  'src/lib/delimitedText.ts': '{ parseDelimitedRecords }',
+});
 
 /* `SELECT * FROM a JOIN b` 两边各有一个 id。JSON 原来直接拿列名当键,后一个 id 把前一个覆盖了,
    导出的文件里少一整列,还看不出来。 */
@@ -21,4 +24,14 @@ assert.equal(row.id_2, 'x', '本来就叫 id_2 的列不被改名后的列顶掉
 const csv = serializeResult({ ...joined, rows: [[1, 'a,"b"\nc', null, 'x']] }, 'csv');
 assert.equal(csv, 'id,name,id,id_2\r\n1,"a,""b""\nc",,x');
 
-console.log('result export: 6 assertions passed');
+for (const csvSeparator of [",", ";", "tab"]) {
+  for (const csvQuote of [true, false]) {
+    const options = { ...defaults, csvSeparator, csvQuote, csvHeaders: false, csvEndings: "LF", jsonIndent: 0 };
+    const rows = [['a;"b"', 'c,d', 'e\tf', 'g\nh'], ['1', '2', '3', '4']];
+    const serialized = serializeResult({ ...joined, rows }, 'csv', options);
+    assert.deepEqual(parseDelimitedRecords(serialized, csvSeparator === "tab" ? "\t" : csvSeparator, true), rows);
+    assert(!serialized.includes("\r"));
+    assert.deepEqual(JSON.parse(serializeResult(joined, 'json', options)), [row]);
+  }
+}
+console.log('result export: duplicate labels, CSV dialect round-trip and JSON indentation passed');

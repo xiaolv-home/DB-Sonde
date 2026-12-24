@@ -2,7 +2,8 @@ import Reveal from "../../components/Reveal";
 import { useVisibleInterval } from "../../hooks/useVisibleInterval";
 import { useUnsavedChanges } from "../../hooks/useUnsavedChanges";
 import { resolveSemanticDocument } from "./semantic";
-import { widgetTitle } from "./widgetFactory";
+import { usePreferences } from "../../store/preferences";
+import { tableDefaults, widgetTitle } from "./widgetFactory";
 import * as service from "./dashboardService";
 import * as transfer from "./transfer";
 import { clearQueryCache } from "./query";
@@ -26,7 +27,7 @@ import {
   type DashboardWidgetType,
 } from "./domain";
 import { useMetrics } from "../metrics/metricsStore";
-import { dashboardRepository } from "./repository";
+import { dashboardRepository, watchDashboardList } from "./repository";
 import { api } from "../../lib/api";
 import { useDashboardRuntime, nextDrillPath, type ComponentFilterValue, type ComponentFilterValueMap, type DrillPathMap } from "./useDashboardRuntime";
 import DashboardCanvas from "./components/DashboardCanvas";
@@ -65,6 +66,9 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   const [openAttempt, setOpenAttempt] = useState(0);
   const [saving, setSaving] = useState(false);
   const [exportingHtml, setExportingHtml] = useState(false);
+  const [exportNotice, setExportNotice] = useState<{ summary: string; warnings: string[] }>();
+  const [deleting, setDeleting] = useState(false);
+  const importRequest = useRef(0);
   const [runtimeRevision, setRuntimeRevision] = useState(0);
   const [dirty, setDirty] = useState(false);
   useUnsavedChanges(tab.id, dirty);
@@ -126,13 +130,13 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     setDrillPaths(current => ({ ...current, [widgetId]: (current[widgetId] ?? []).slice(0, level) })), []);
 
   useEffect(() => {
-    let cancelled = false;
     setOpenError(undefined);
     setLoading(true);
-    dashboardRepository.list()
-      .then((items) => {
-        if (cancelled) return;
+    return watchDashboardList(
+      (items, initial) => {
         setDocuments(items);
+        if (!initial) return;
+        setLoading(false);
         /* 指名了某个看板却没找到,就别静默显示另一个 —— 那会让人以为"AI 建的看板
            是空的",实际是打开了别的板子。 */
         const requested = tab.documentId ? items.find((item) => item.id === tab.documentId) : undefined;
@@ -149,11 +153,13 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
            而报错。等 save() 写进去 —— 那时它才真的存在。 */
         useApp.getState().updateDashboardTab(tab.id, requested
           ? { documentId: selected.id, title: selected.title }
-          : { title: selected.title });
-      })
-      .catch(error => { if (!cancelled) setOpenError(String(error) || "读取失败"); })
-      .finally(() => !cancelled && setLoading(false));
-    return () => { cancelled = true; };
+          : { documentId: undefined, title: selected.title });
+      },
+      error => {
+        setOpenError(String(error) || "读取失败");
+        setLoading(false);
+      },
+    );
     /* 只认 tab.id。tab.documentId 是这个 effect 自己在末尾写上去的(新建的白板
        落到标签页上),列进依赖就会立刻再跑一遍、把刚建的板子覆盖掉。
        t 是 i18n 取词函数,只用来给白板起个默认名,不该触发重新加载。 */
@@ -233,7 +239,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   const addWidget = (type: DashboardWidgetType) =>
     runEdit(
       (doc) => service.addWidget(doc, {
-        type, title: widgetTitle(type, t),
+        type, title: widgetTitle(type, t), tableDefaults: tableDefaults(usePreferences.getState()),
         datasetId: isStaticWidget(type) ? undefined : lastDatasetId(),
       }),
       group.locate,
@@ -290,7 +296,9 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   const addChildWidget = (parentId: string, tabId: string, type: DashboardWidgetType) => {
     if (type === "container") return;
     runEdit(
-      (doc) => service.addWidget(doc, { type, title: widgetTitle(type, t), parentId, tabId }),
+      (doc) => service.addWidget(doc, {
+        type, title: widgetTitle(type, t), parentId, tabId, tableDefaults: tableDefaults(usePreferences.getState()),
+      }),
       group.locate,
     );
   };
@@ -311,7 +319,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   const save = async () => {
     // ⌘S 可能在尺寸输入框仍有焦点时触发，失焦提交后读取最新文档。
     const snapshot = currentDocument() ?? document;
-    if (!snapshot || saving) return;
+    if (!snapshot || saving || deleting) return;
     const savingVersion = editVersion.current;
     setSaving(true);
     try {
@@ -321,11 +329,12 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
         updatedAt: new Date().toISOString(),
       };
       const saved = await dashboardRepository.save(next);
-      setDocuments((items) => items.some((item) => item.id === saved.id)
-        ? items.map((item) => item.id === saved.id ? saved : item)
-        : [...items, saved]);
       // 保存期间发生的新编辑仍是未保存状态，不能被较早的响应覆盖。
-      if (savingVersion !== editVersion.current || snapshot.id !== currentDocument()?.id) return;
+      if (snapshot.id !== currentDocument()?.id) return;
+      if (savingVersion !== editVersion.current) {
+        useApp.getState().updateDashboardTab(tab.id, { documentId: saved.id });
+        return;
+      }
       setDocument(saved);
       setDirty(false);
       useApp.getState().updateDashboardTab(tab.id, { documentId: saved.id, title: saved.title });
@@ -349,6 +358,11 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
    */
   const openDocument = (next: DashboardDocument, opts: { dirty: boolean }) => {
     editVersion.current++;
+    importRequest.current++;
+    restoreScroll.current = null;
+    setExpanded(undefined);
+    setExportNotice(undefined);
+    setBrowseDatasetId(undefined);
     setDocument(next);
     setSelectedWidgetId(undefined);
     setFilterValues(Object.fromEntries((next.filters ?? []).map((filter) => [filter.id, filter.defaultValue ?? ""])));
@@ -357,12 +371,18 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     setComponentFilterValues({});
     clearHistory();
     setDirty(opts.dirty);
-    useApp.getState().updateDashboardTab(tab.id, { documentId: next.id, title: next.title });
+    useApp.getState().updateDashboardTab(tab.id, { documentId: opts.dirty ? undefined : next.id, title: next.title });
   };
 
   /* 确认一律走应用内弹框:tauri-plugin-dialog 把原生 confirm 换成了 async 函数,
      返回的 Promise 恒为真,「取反 confirm 结果」的写法永远放行。 */
   const selectDocument = async (id: string) => {
+    if (currentDocument()?.id === id) return;
+    const app = useApp.getState();
+    if (app.tabs.some(item => item.kind === "dashboard" && item.documentId === id && item.id !== tab.id)) {
+      app.openDashboardTab(id);
+      return;
+    }
     if (dirty && !(await askConfirm(t("dashboard.confirmSwitch"), t("dashboard.unsaved"), "放弃修改"))) return;
     const next = documents.find((item) => item.id === id);
     if (next) openDocument(next, { dirty: false });
@@ -379,21 +399,31 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   /* 最后一张也能删 —— 删完开一张空白的。原来这里直接 return,按钮点了没反应,
      人只会以为「这软件不让删」。 */
   const deleteDocument = async (id: string) => {
-    const target = documents.find((item) => item.id === id) ?? (document?.id === id ? document : undefined);
-    if (!target || !(await askConfirm(`删除“${target.title || "未命名看板"}”?其草稿、发布版本与历史都会移除,不可恢复。`, "删除看板", "删除"))) return;
-    void dashboardRepository.delete(id)
-      .then(() => {
-        const rest = documents.filter((item) => item.id !== id);
-        setDocuments(rest);
-        useApp.getState().showToast({ kind: "success", text: "页面已删除" });
-        /* 当前这张已经删了,它的未保存修改无从保留,直接换,不再问「放弃修改吗」。 */
-        if (document?.id === id) {
-          const next = rest[0];
-          if (next) openDocument(next, { dirty: false });
-          else openDocument(createDashboard(t("dashboard.untitled")), { dirty: true });
-        }
-      })
-      .catch((error) => useApp.getState().showToast({ kind: "error", text: String(error) }));
+    if (saving || deleting || currentDocument()?.id !== id) return;
+    const target = currentDocument()!;
+    const persisted = documents.some(item => item.id === id);
+    const message = persisted ? "删除“" + target.title + "”？草稿、发布版本与历史都会移除，无法恢复。"
+      : "放弃未保存的看板“" + target.title + "”？";
+    if (!await askConfirm(message, "删除看板", "删除") || currentDocument() !== target) return;
+    setDeleting(true);
+    try {
+      if (persisted) await dashboardRepository.delete(id);
+      // Another board, or a newer edit, must survive a slow delete.
+      if (currentDocument() === target) {
+        const openTabs = useApp.getState().tabs;
+        const next = documents.find(item => item.id !== id &&
+          !openTabs.some(t => t.kind === "dashboard" && t.documentId === item.id && t.id !== tab.id));
+        openDocument(next ?? createDashboard(t("dashboard.untitled")), { dirty: false });
+      } else if (currentDocument()?.id === id) {
+        useApp.getState().updateDashboardTab(tab.id, { documentId: undefined });
+        markDirty();
+      }
+      useApp.getState().showToast({ kind: "success", text: "页面已删除" });
+    } catch (error) {
+      useApp.getState().showToast({ kind: "error", text: String(error) });
+    } finally {
+      setDeleting(false);
+    }
   };
 
   const exportJson = () => { if (document) transfer.downloadJson(document); };
@@ -409,9 +439,14 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
     try {
       /* 导出要的是取数用的那份 —— 组件选的数据集和维度已经编译成 SQL,原始文档里
          没有这些,传它导出的会是一张空板。 */
-      const { mb, savedToFiles, warnings } = await downloadOfflineHtml(runtimeDocument ?? document, centralMetrics, t);
-      useApp.getState().showToast({ kind: "success", text: `离线网页已导出(约 ${mb} MB)${savedToFiles ? " · 已存入「文件」,可随时导回编辑" : ""}` });
-      warnings.slice(0, 4).forEach((w) => useApp.getState().showToast({ kind: "info", text: w }));
+      const { mb, workspaceFile, warnings } = await downloadOfflineHtml(runtimeDocument ?? document, centralMetrics, t, {
+        values: filterValues, drill, components: componentFilterValues, paths: drillPaths,
+      });
+      const summary = "已导出“" + document.title + "”（" + mb + " MB）" + (workspaceFile ? " · 文件 / " + workspaceFile : "");
+      if (document.id === currentDocument()?.id) setExportNotice(warnings.length ? { summary, warnings } : undefined);
+      useApp.getState().showToast(warnings.length
+        ? { kind: "warn", text: summary + " · 请检查 " + warnings.length + " 条导出提示" }
+        : { kind: "success", text: summary });
     } catch (error) {
       useApp.getState().showToast({ kind: "error", text: `导出失败:${String(error)}` });
     } finally {
@@ -421,9 +456,15 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
 
   const importJson = async () => {
     if (dirty && !(await askConfirm(t("dashboard.confirmSwitch"), t("dashboard.unsaved"), "放弃修改"))) return;
+    const request = ++importRequest.current;
+    const original = currentDocument();
     void transfer.pickDashboardFile()
       .then((picked) => {
-        if (!picked) return;
+        if (!picked || request !== importRequest.current) return;
+        if (currentDocument() !== original) {
+          useApp.getState().showToast({ kind: "warn", text: "当前看板已更改，已取消导入。请保存后重试。" });
+          return;
+        }
         openDocument(picked.doc, { dirty: true });
         useApp.getState().showToast({ kind: "success", text: picked.from === "html"
           ? "已从导出的网页还原看板,可继续编辑"
@@ -435,6 +476,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   /* 键盘:⌘S 存、⌘Z 撤销、⌘E 切预览、⌘D 复制、⌫ 删选中的组件、Esc 取消选中。
      在输入框里打字时只认 ⌘S —— 别的键是给文字用的。 */
   const onKey = (event: React.KeyboardEvent) => {
+    if (deleting || confirmDialog) return;
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test((event.target as HTMLElement).tagName) || (event.target as HTMLElement).isContentEditable;
     const mod = event.metaKey || event.ctrlKey;
     const key = event.key.toLowerCase();
@@ -479,11 +521,11 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
   if (loading || !document) return <div className="object-state"><Loader2 size={18} className="spin" />{t("dashboard.loading")}</div>;
 
   return (
-    <div className={`dashboard-workspace st-studio ${preview ? "preview" : ""}`} data-expanded={expanded ? "true" : undefined} onKeyDown={onKey} tabIndex={-1} ref={rootRef}>
+    <div inert={deleting} className={`dashboard-workspace st-studio ${preview ? "preview" : ""}`} data-expanded={expanded ? "true" : undefined} onKeyDown={onKey} tabIndex={-1} ref={rootRef}>
       <TopBar
         document={document}
         documents={documents}
-        dirty={dirty}
+        dirty={dirty || !documents.some(item => item.id === document.id)}
         saving={saving}
         preview={preview}
         canUndo={canUndo}
@@ -512,6 +554,13 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
         onExportHtml={() => void exportHtml()}
         onRefreshInterval={(refreshInterval) => updateDocument((current) => ({ ...current, refreshInterval }))}
       />
+      {exportNotice && <div className="st-export-notice" role="status">
+        <details>
+          <summary>{exportNotice.summary} · 查看 {exportNotice.warnings.length} 条导出提示</summary>
+          <ul>{exportNotice.warnings.map((message, i) => <li key={i}>{message}</li>)}</ul>
+        </details>
+        <button className="btn ghost sm" onClick={() => setExportNotice(undefined)}>关闭</button>
+      </div>}
       <FilterRail
         document={document}
         preview={preview || Boolean(expanded)}
@@ -566,7 +615,6 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
             datasets={runtimeDocument?.datasets ?? []}
             metrics={document.metrics}
             runtime={canvasRuntime}
-            scope={document.metricScope ?? defaultMetricScope()}
             componentFilterValues={componentFilterValues}
             onComponentFiltersChange={(widgetId: string, value: ComponentFilterValue) => setComponentFilterValues((current) => ({ ...current, [widgetId]: value }))}
             expanded={expanded}
@@ -596,7 +644,7 @@ export default function DashboardWorkspace({ tab, active = true }: { tab: Dashbo
                 onDuplicate={group.duplicate} onDelete={() => group.remove()} onVisible={group.visibility} />
             ) : (
               <Inspector widget={selectedWidget} onDataset={setBrowseDatasetId}
-                scope={document.metricScope ?? defaultMetricScope()} onChange={updateWidget}
+                scope={document.metricScope} onChange={updateWidget}
                 onDelete={(id) => { deleteWidget(id); setSelectedWidgetId(undefined); }} />
             )}
           </aside>

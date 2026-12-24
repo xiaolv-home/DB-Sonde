@@ -25,9 +25,9 @@
   padding: 0 8px;
   border-bottom: 1px solid var(--border);
 }
-.cv-side-head b { font-size: 15px; }
+.cv-side-head b { font-size: var(--fs-15); }
 .cv-side-list { flex: 1; overflow: auto; padding: 6px; }
-.cv-side-none { padding: 16px 8px; color: var(--text-3); font-size: 13px; line-height: 1.6; }
+.cv-side-none { padding: 16px 8px; color: var(--text-3); font-size: var(--fs-13); line-height: 1.6; }
 .cv-doc {
   position: relative;
   display: flex;
@@ -40,8 +40,8 @@
 .cv-doc:hover { background: var(--surface-2); }
 .cv-doc.on { background: var(--accent-soft); }
 .cv-doc-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
-.cv-doc-name { font-size: 14px; font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cv-doc-meta { font-size: 11.5px; color: var(--text-3); }
+.cv-doc-name { font-size: var(--fs-14); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-doc-meta { font-size: var(--fs-11-5); color: var(--text-3); }
 .cv-doc-input {
   flex: 1;
   min-width: 0;
@@ -51,7 +51,7 @@
   border-radius: 5px;
   background: var(--surface-2);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-14);
   outline: none;
 }
 .cv-doc-acts { display: none; gap: 0; }
@@ -73,8 +73,8 @@
   padding: 24px;
 }
 .cv-blank svg { color: var(--accent); }
-.cv-blank b { font-size: 17px; color: var(--text); }
-.cv-blank span { max-width: 420px; font-size: 13.5px; line-height: 1.6; }
+.cv-blank b { font-size: var(--fs-17); color: var(--text); }
+.cv-blank span { max-width: 420px; font-size: var(--fs-13-5); line-height: 1.6; }
 
 .cv-editor { flex: 1; min-height: 0; display: flex; flex-direction: column; outline: none; }
 .cv-topbar {
@@ -88,7 +88,7 @@
   background: var(--surface);
 }
 .cv-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
-.cv-dirty { font-size: 13px; color: var(--text-3); margin-right: 4px; white-space: nowrap; flex: none; }
+.cv-dirty { font-size: var(--fs-13); color: var(--text-3); margin-right: 4px; white-space: nowrap; flex: none; }
 .cv-dirty.on { color: var(--amber); }
 
 /* 选中东西后浮在画布上方的属性条 —— 浮着不占行,选中 / 取消选中时画布不会上下跳 */
@@ -112,7 +112,7 @@
   box-shadow: var(--shadow-sm);
 }
 .cv-props .cv-sep { margin: 0 2px; }
-.cv-props-label { font-size: 13px; color: var(--text-2); font-weight: 600; min-width: 40px; }
+.cv-props-label { font-size: var(--fs-13); color: var(--text-2); font-weight: 600; min-width: 40px; }
 .cv-props .icon-btn { width: 28px; height: 28px; }
 .cv-props .icon-btn.on { background: var(--accent-soft); color: var(--accent); }
 .cv-props .icon-btn:disabled { opacity: 0.35; }
@@ -123,7 +123,7 @@
   background: var(--surface-2);
   color: var(--text);
   font: inherit;
-  font-size: 13px;
+  font-size: var(--fs-13);
   padding: 0 4px;
 }
 .cv-swatches { display: flex; gap: 3px; }
@@ -150,11 +150,11 @@
   border-radius: 5px;
   background: transparent;
   color: var(--text-2);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   cursor: default;
 }
 .cv-seg button.on { background: var(--accent); color: var(--accent-ink); }
-.cv-overlay .btn.xs { height: 24px; padding: 0 8px; font-size: 12.5px; }
+.cv-overlay .btn.xs { height: 24px; padding: 0 8px; font-size: var(--fs-12-5); }
 .cv-overlay .btn.on { background: var(--accent-soft); border-color: var(--accent-border, var(--accent)); color: var(--accent); }
 .cv-label-input {
   height: 26px;
@@ -164,7 +164,7 @@
   border-radius: 6px;
   background: var(--surface-2);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-13);
   outline: none;
 }
 .cv-label-input:focus { border-color: var(--accent); }
@@ -191,7 +191,7 @@
   border-radius: 7px;
   background: transparent;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   cursor: grab;
 }
 .cv-tool:hover { background: var(--surface-2); color: var(--text); }
@@ -215,18 +215,18 @@
   align-items: center;
   gap: 6px;
   color: var(--text-3);
-  font-size: 13.5px;
+  font-size: var(--fs-13-5);
   text-align: center;
   pointer-events: none;
 }
-.cv-empty b { color: var(--text-2); font-size: 15px; }
+.cv-empty b { color: var(--text-2); font-size: var(--fs-15); }
 .cv-hint {
   flex: 0 0 auto;
   padding: 4px 12px;
   border-top: 1px solid var(--border);
   background: var(--surface);
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--fs-12);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -369,13 +369,13 @@
   box-shadow: 0 16px 40px -16px rgba(0, 0, 0, 0.55);
 }
 .cv-picker-search { display: flex; align-items: center; gap: 6px; padding: 8px 10px; border-bottom: 1px solid var(--border); color: var(--text-3); }
-.cv-picker-search input { flex: 1; border: 0; background: transparent; color: var(--text); font-size: 14px; outline: none; }
+.cv-picker-search input { flex: 1; border: 0; background: transparent; color: var(--text); font-size: var(--fs-14); outline: none; }
 .cv-picker-list { overflow: auto; padding: 4px; }
-.cv-picker-none { padding: 14px; color: var(--text-3); font-size: 13px; }
+.cv-picker-none { padding: 14px; color: var(--text-3); font-size: var(--fs-13); }
 .cv-picker-row { display: flex; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 6px; }
 .cv-picker-row:hover { background: var(--surface-2); }
-.cv-picker-kind { flex: 0 0 auto; font-size: 11px; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); color: var(--text-3); }
-.cv-picker-name { flex: 1; min-width: 0; font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-picker-kind { flex: 0 0 auto; font-size: var(--fs-11); padding: 1px 6px; border-radius: 5px; background: var(--surface-2); color: var(--text-3); }
+.cv-picker-name { flex: 1; min-width: 0; font-size: var(--fs-13-5); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-picker-row.on { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .cv-picker-row .cv-picker-kind { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cv-picker-src { display: flex; gap: 6px; padding: 8px 10px 0; }
@@ -411,13 +411,13 @@
   border-radius: 6px;
   background: transparent;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-13);
   text-align: left;
   white-space: nowrap;
   cursor: default;
 }
 .cv-menu-item:hover, .cv-ctx button:hover:not(:disabled) { background: var(--accent-soft); color: var(--accent); }
-.cv-menu-item small { margin-left: auto; padding-left: 14px; color: var(--text-3); font-size: 11.5px; }
+.cv-menu-item small { margin-left: auto; padding-left: 14px; color: var(--text-3); font-size: var(--fs-11-5); }
 
 /* ---- 右键菜单 ---- */
 .cv-ctx {
@@ -434,7 +434,7 @@
 }
 .cv-ctx button:disabled { color: var(--text-3); }
 .cv-ctx button.danger:hover { background: color-mix(in srgb, var(--red) 12%, transparent); color: var(--red); }
-.cv-ctx kbd { margin-left: auto; padding-left: 16px; font: inherit; font-size: 11.5px; color: var(--text-3); }
+.cv-ctx kbd { margin-left: auto; padding-left: 16px; font: inherit; font-size: var(--fs-11-5); color: var(--text-3); }
 .cv-ctx hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--border); }
 
 .cv-painter-tip {
@@ -450,7 +450,7 @@
   border-radius: 999px;
   background: var(--accent);
   color: var(--accent-ink);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   pointer-events: none;
 }
 
@@ -470,10 +470,10 @@
   border-bottom: 1px solid color-mix(in srgb, var(--red) 40%, transparent);
   background: color-mix(in srgb, var(--red) 12%, var(--surface));
   color: var(--red);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.5;
 }
-.cv-menu-empty { padding: 8px 12px; color: var(--text-3); font-size: 12.5px; }
+.cv-menu-empty { padding: 8px 12px; color: var(--text-3); font-size: var(--fs-12-5); }
 
 /* 选中的线中间的圆点:拖它改线从哪儿过,双击恢复默认弧度 */
 .cv-bend {
@@ -491,7 +491,7 @@
 /* 悬停别用 scale:它叠在定位用的 transform 外面,会把偏移一起放大,圆点就离开线了 */
 .cv-bend:hover { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 30%, transparent); }
 .cv-bend.is-bent { background: var(--accent); }
-.cv-props-tip { font-size: 12px; color: var(--text-3); }
+.cv-props-tip { font-size: var(--fs-12); color: var(--text-3); }
 
 /* 注释:有注释的形状左上角一个小标记;只选中一个形状时下面弹出注释卡片(不跟着画布缩放) */
 /* 位置由 commentBadgeAt 算(贴在右上方的轮廓线上),和导出网页里的一样 */
@@ -505,7 +505,7 @@
   background: var(--c);
   box-shadow: 0 0 0 1.5px var(--surface);
   color: #fff;
-  font: 700 8.5px/12px Georgia, serif;
+  font: 700 var(--fs-8-5)/12px Georgia, serif;
   text-align: center;
   pointer-events: none;
 }
@@ -516,14 +516,14 @@
   background: var(--surface);
   color: var(--text);
   box-shadow: 0 6px 18px -6px rgba(0, 0, 0, 0.35);
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.5;
 }
 .cv-cmt-view { display: flex; align-items: flex-start; gap: 4px; padding: 7px 6px 7px 11px; }
 .cv-cmt-text { white-space: pre-wrap; word-break: break-word; min-width: 120px; max-height: 260px; overflow: auto; }
-.cv-cmt-add { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; color: var(--text-3); font: inherit; font-size: 12px; cursor: default; }
+.cv-cmt-add { display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; color: var(--text-3); font: inherit; font-size: var(--fs-12); cursor: default; }
 .cv-cmt-add:hover { color: var(--text); border-color: var(--accent); }
-.cv-cmt-edit { display: block; width: 300px; min-height: 84px; padding: 8px 10px; resize: vertical; outline: none; border-color: var(--accent); font: inherit; font-size: 13px; }
+.cv-cmt-edit { display: block; width: 300px; min-height: 84px; padding: 8px 10px; resize: vertical; outline: none; border-color: var(--accent); font: inherit; font-size: var(--fs-13); }
 
 /* 数据资产 → 链路画布:画布列表 */
 .cvc-body { flex: 1; min-height: 0; overflow: auto; padding: 18px 20px; }
@@ -535,10 +535,10 @@
 }
 .cvc-card:hover { border-color: var(--accent); }
 .cvc-card > svg { color: var(--accent); }
-.cvc-card b { font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.cvc-card small { color: var(--text-3); font-size: 12px; }
+.cvc-card b { font-size: var(--fs-14); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.cvc-card small { color: var(--text-3); font-size: var(--fs-12); }
 .cvc-new { justify-content: center; align-items: center; border-style: dashed; color: var(--text-3); min-height: 86px; }
 .cvc-new > svg { color: inherit; }
 .cvc-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 70px 20px; color: var(--text-3); text-align: center; }
 .cvc-empty > svg { color: var(--accent); }
-.cvc-empty b { color: var(--text); font-size: 15px; }
+.cvc-empty b { color: var(--text); font-size: var(--fs-15); }

@@ -1,6 +1,7 @@
 /* 独立的链路画布窗口:能和主窗口的数据库并排看(桌面版由 src-tauri/src/canvas_window.rs 打开)。
  * 明暗主题跟着主窗口:主窗口一切,这边通过 storage 事件立刻跟上。 */
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
+import { bindCanvasWindow, type CanvasWindowActions } from "../../lib/platform/canvasWindowSync";
 import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
 import { useApp } from "../../store/appStore";
 import { applySyntaxTheme, isSyntaxTheme } from "../../store/syntaxThemes";
@@ -15,12 +16,26 @@ function Toast() {
   return <div className={`toast ${toast.kind}`}><Icon size={15} /><span>{toast.text}</span></div>;
 }
 
-async function closeWindow() {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  await getCurrentWindow().close();
-}
-
 export default function CanvasWindow() {
+  const actions = useRef<CanvasWindowActions>(null);
+  const binding = useRef<Promise<() => Promise<void>> | null>(null);
+  const bind = () => {
+    binding.current = bindCanvasWindow(() => actions.current);
+    void binding.current.catch(error => useApp.getState().showToast({ kind: "error", text: String(error) }));
+    return binding.current;
+  };
+  const closeWindow = async () => {
+    const { getCurrentWindow } = await import("@tauri-apps/api/window");
+    // Remove our close interceptor before issuing the already-approved close.
+    const off = await binding.current?.catch(() => null);
+    await off?.();
+    try { await getCurrentWindow().close(); }
+    catch (error) { bind(); throw error; }
+  };
+  useEffect(() => {
+    bind();
+    return () => { void binding.current?.then(off => off()).catch(() => {}); };
+  }, []);
   useEffect(() => {
     installAppEditKeys();
     applyTheme(useApp.getState().theme);
@@ -34,7 +49,7 @@ export default function CanvasWindow() {
   }, []);
   return (
     <>
-      <CanvasOverlay onClose={() => void closeWindow()} standalone />
+      <CanvasOverlay onClose={closeWindow} windowActions={actions} standalone />
       <Toast />
     </>
   );

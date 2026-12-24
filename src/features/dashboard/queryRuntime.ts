@@ -1,6 +1,7 @@
 import { compileSemanticDataset } from "./semantic";
 import { buildWidgetSql } from "../datasets/widgetQuery";
 import { validateDatasetSql, type DatasetSqlErrorKey, type DatasetQueryFilter } from "./datasetSql";
+import { unavailableScope } from "./dateWindow";
 import type { DashboardDataset } from "./domain";
 import type { Metric } from "../metrics/metricTypes";
 import type { DbKind, QueryResult } from "../../types";
@@ -96,17 +97,19 @@ export function createDatasetQueryRuntime(port: DatasetQueryPorts) {
       }
     }
     // 日期窗口:同环比往前挪,组件筛选器可能收窄。落在数据集原本认定的那根时间轴上。
-    if (scope?.start && scope.end && from.query.dateRange) {
-      query.dateRange = { ...from.query.dateRange, start: scope.start, end: scope.end };
+    const axis = query.dateField ?? query.dateRange?.field;
+    if (scope?.start && scope.end && axis) {
+      query.dateRange = { field: axis, start: scope.start, end: scope.end };
     }
     /* 等值筛选编进 SQL 里面,不留给后端包在外面。
        后端的做法是 SELECT * FROM (你这句) WHERE xxx —— 要求被筛的列在输出里。
        下钻正好相反:钻进「咖啡」之后按日期分组,product_id 根本不在输出里,于是真库上
        报"没有这一列",mock 里静默不过滤,看到的是没筛过的数。编进去则是过滤子查询,
        那里所有保留的列都在。
-       text(包含)没法写成等值,留给后端 —— 那种筛的都是当前分组的列,包在外面是对的。 */
+       文本条件也要在汇总前生效，按战区汇总时筛选门店不需要把门店显示为一列。 */
     const inline = filters.filter((f) => f.kind === "in" || f.kind === "select");
-    const rest = filters.filter((f) => f.kind !== "in" && f.kind !== "select");
+    const text = filters.filter((f) => f.kind === "text");
+    if (text.length) query.textFilters = [...(query.textFilters ?? []), ...text];
     if (inline.length) {
       query.filters = [
         ...(query.filters ?? []),
@@ -116,16 +119,14 @@ export function createDatasetQueryRuntime(port: DatasetQueryPorts) {
         })),
       ];
     }
-    try {
-      return { sql: buildWidgetSql(from.dataset, query, from.kind), rest };
-    } catch {
-      return { sql: dataset.sql, rest: filters }; // 重编不出来就用原来那句,总比整个组件报错强
-    }
+    // Never fall back to the unfiltered SQL when recompilation fails.
+    return { sql: buildWidgetSql(from.dataset, query, from.kind), rest: [] };
   }
 
   async function executeDataset(dataset: DashboardDataset, translateError: (key: DatasetSqlErrorKey) => string,
     maxRows = 1000, filters: DatasetQueryFilter[] = [], timeoutSecs?: number, catalog?: Metric[]): Promise<QueryResult> {
     lifetime.signal.throwIfAborted();
+    if (unavailableScope(dataset)) return { columns: [], rows: [], truncated: false, elapsedMs: 0 };
     const rows = Number.isFinite(maxRows) ? Math.min(Math.max(Math.floor(maxRows), 1), 200000) : 1000;
     if (dataset.metricIds) {
       const compiled = compileSemanticDataset(dataset, catalog ?? port.readCatalog(), filters, port.dialectFor(dataset.connectionId));

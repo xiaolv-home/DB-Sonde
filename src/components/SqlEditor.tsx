@@ -1,4 +1,5 @@
-import { useMemo, useRef } from "react";
+import { usePreferenceFields } from "../hooks/usePreferenceFields";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import {
   sql,
@@ -12,7 +13,7 @@ import {
   schemaCompletionSource,
   keywordCompletionSource,
 } from "@codemirror/lang-sql";
-import { EditorView, keymap } from "@codemirror/view";
+import { EditorView, highlightWhitespace, highlightTrailingWhitespace, keymap } from "@codemirror/view";
 import { EditorState, Prec } from "@codemirror/state";
 import { syntaxHighlighting } from "@codemirror/language";
 import {
@@ -31,16 +32,10 @@ import { editorKit } from "./editorKit";
 
 // @uiw 通过引用判断是否重配编辑器。普通输入只更新 value。
 const SQL_BASIC_SETUP = {
-  lineNumbers: true,
-  foldGutter: false,
-  highlightActiveLine: true,
-  highlightActiveLineGutter: true,
   // SQL 补全和快捷键由下面的 extensions 提供。
   autocompletion: false,
   // 用我们自己的查找 / 替换条(editorSearch),不要 CodeMirror 自带的英文面板
   searchKeymap: false,
-  bracketMatching: true,
-  closeBrackets: true,
   indentOnInput: true,
 };
 
@@ -135,6 +130,20 @@ export default function SqlEditor({
   const handlers = useRef({ onRun, onSelectionChange });
   handlers.current = { onRun, onSelectionChange };
 
+  const {
+    lineNumbers, activeLine, indent, wrap, uppercase, punctuation, suggestions, sqlSize, sqlFont,
+    sqlLineHeight, sqlFolding, bracketMatch, autoPairs, matchSelection, whitespace,
+  } = usePreferenceFields(
+    "lineNumbers", "activeLine", "indent", "wrap", "uppercase", "punctuation", "suggestions", "sqlSize", "sqlFont",
+    "sqlLineHeight", "sqlFolding", "bracketMatch", "autoPairs", "matchSelection", "whitespace",
+  );
+  useLayoutEffect(() => { viewRef.current?.requestMeasure(); }, [sqlSize, sqlFont, sqlLineHeight]);
+  const basicSetup = useMemo(() => ({
+    ...SQL_BASIC_SETUP, lineNumbers, highlightActiveLine: activeLine,
+    highlightActiveLineGutter: lineNumbers && activeLine, tabSize: indent,
+    foldGutter: sqlFolding, bracketMatching: bracketMatch, highlightSelectionMatches: matchSelection,
+    closeBrackets: autoPairs, closeBracketsKeymap: autoPairs,
+  }), [lineNumbers, activeLine, indent, sqlFolding, bracketMatch, matchSelection, autoPairs]);
   const extensions = useMemo(
     () => {
       const dialect = codeMirrorDialect(kind);
@@ -187,13 +196,14 @@ export default function SqlEditor({
         // Prec.highest so our override wins over the editor's default completion
         // config; tables/columns (boosted) rank above keywords, DBeaver-style.
         Prec.highest(
-          autocompletion({ override: [fromColumns, boostedSchema, keywordCompletionSource(dialect, true)] }),
+          autocompletion({ activateOnTyping: suggestions, override: [fromColumns, boostedSchema, keywordCompletionSource(dialect, true)] }),
         ),
-        keywordUpperCase(dialect, kind),
-        sqlPunctuationInput(kind),
+        uppercase ? keywordUpperCase(dialect, kind) : [],
+        punctuation ? sqlPunctuationInput(kind, autoPairs) : [],
+        whitespace === "all" ? highlightWhitespace() : whitespace === "trailing" ? highlightTrailingWhitespace() : [],
         editorTheme,
         syntaxHighlighting(highlight),
-        EditorView.lineWrapping,
+        wrap ? EditorView.lineWrapping : [],
         editorKit(),
         EditorView.updateListener.of((update) => {
           if (!update.selectionSet && !update.docChanged) return;
@@ -209,7 +219,7 @@ export default function SqlEditor({
         ),
       ];
     },
-    [catalog, kind],
+    [catalog, kind, uppercase, punctuation, suggestions, wrap, autoPairs, whitespace],
   );
 
   const onContextMenu = (e: React.MouseEvent) => {
@@ -249,7 +259,7 @@ export default function SqlEditor({
         onCreateEditor={(view) => {
           viewRef.current = view;
         }}
-        basicSetup={SQL_BASIC_SETUP}
+        basicSetup={basicSetup}
       />
     </div>
   );

@@ -1,3 +1,4 @@
+import { usePreferences } from "../../../store/preferences";
 import { useEffect, useRef } from "react";
 import ReactECharts from "echarts-for-react";
 import type { QueryResult } from "../../../types";
@@ -38,6 +39,8 @@ export default function MoreChartWidget({ widget, result, metrics, staticRender 
   staticRender?: boolean;
 }) {
   const theme = useApp((s) => s.theme);
+  const fontDelta = usePreferences(s => s.dataSize - 13);
+  const reduceMotion = usePreferences(s => s.reduceMotion);
   const chartRef = useRef<ReactECharts>(null);
   useEffect(() => registerChartExporter(widget.id, () => {
     const inst = chartRef.current?.getEchartsInstance();
@@ -50,7 +53,8 @@ export default function MoreChartWidget({ widget, result, metrics, staticRender 
   }), [widget.id, widget.title, widget.type]);
 
   void theme; // 换主题时重读 CSS 变量
-  const option = moreCharts()[widget.type](moreChartInput(widget, result, metrics, staticRender));
+  const input = moreChartInput(widget, result, metrics, staticRender || reduceMotion);
+  const option = moreCharts()[widget.type]({ ...input, fontDelta });
   if (option.empty) return <div className="dash-widget-state">{option.empty}</div>;
   return <ReactECharts ref={chartRef} option={option} notMerge lazyUpdate style={{ width: "100%", height: "100%" }} />;
 }

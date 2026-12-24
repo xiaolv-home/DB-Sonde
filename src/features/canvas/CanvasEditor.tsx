@@ -12,7 +12,7 @@ import "@xyflow/react/dist/style.css";
 import "./canvas.css";
 import {
   useCallback, useEffect, useMemo, useRef, useState,
-  type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent,
+  type Ref, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent,
 } from "react";
 import {
   ReactFlow,
@@ -88,6 +88,8 @@ import {
   type ShapeKind,
 } from "./canvasModel";
 import { type CanvasVersion } from "./canvasRepository";
+import type { CanvasLibrary, CanvasSnapshot as Snapshot } from "./canvasLibrary";
+import { useCanvasSave, type FlushCanvas } from "./useCanvasSave";
 import {
   FlowSyncContext, ShapeContext, boxOf, fromFlowEdge, fromFlowNode, styleOf, toFlowEdge, toFlowNode, zOf,
   type FlowEdge, type FlowNode, type FlowSync, type NodeStyle, type ShapeCtx, type ShapeData, type Side,
@@ -104,20 +106,14 @@ const nodeTypes = { shape: ShapeNode };
 const edgeTypes = { line: LineEdge };
 
 /* ---------- 历史(撤销/重做) ---------- */
-interface Snapshot { nodes: CanvasNode[]; edges: CanvasEdge[]; }
 const HISTORY_LIMIT = 100;
 
-/** 保存的结果:ok=真的写进去了;fixed=存之前自动修掉的问题;error=没写进去的原因(这时已另存了草稿) */
-type SaveResult = { ok: boolean; fixed: string[]; error?: string };
-
-export function Editor({ doc, versions, onSave, onDirty }: {
+export function Editor({ doc, versions, library, flushRef, onDirty }: {
   doc: CanvasDoc;
-  /** 这张画布的历史版本(旧的在前) */
   versions: CanvasVersion[];
-  /** milestone:这次一定新记一份历史(恢复历史版本时),不顶掉前一份 */
-  onSave: (docId: string, nodes: CanvasNode[], edges: CanvasEdge[], milestone: boolean) => SaveResult;
-  /** dirty:有改动还没写进去;failed:上一次保存失败了(离开要拦一下) */
-  onDirty: (state: { dirty: boolean; failed: boolean }) => void;
+  library: CanvasLibrary;
+  flushRef: Ref<FlushCanvas>;
+  onDirty: (dirty: boolean) => void;
 }) {
   const flow = useReactFlow<FlowNode, FlowEdge>();
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -132,10 +128,6 @@ export function Editor({ doc, versions, onSave, onDirty }: {
   const futureRef = useRef<Snapshot[]>([]);
   const [, setHistoryTick] = useState(0);
   const bump = () => setHistoryTick((t) => t + 1);
-  // 用「换算过一遍」的数据算基准,字段顺序和后面比较时一致,刚打开不会误报「未保存」
-  const [savedKey, setSavedKey] = useState(() => contentKey({
-    name: "", nodes: doc.nodes.map((n) => fromFlowNode(toFlowNode(n))), edges: doc.edges.map((e) => fromFlowEdge(toFlowEdge(e))),
-  }));
   /** 新连线用上一次改过的线型 / 颜色 / 粗细 / 箭头,连一串线不用每根都改 */
   const [edgeStyle, setEdgeStyle] = useState<Pick<CanvasEdge, "line" | "color" | "width" | "arrow">>({ line: "smooth", color: "gray", width: 1, arrow: "end" });
   const [picker, setPicker] = useState(false);
@@ -155,6 +147,11 @@ export function Editor({ doc, versions, onSave, onDirty }: {
   const snapshot = useCallback((): Snapshot => ({
     nodes: nodesRef.current.map(fromFlowNode), edges: edgesRef.current.map(fromFlowEdge),
   }), []);
+  const currentKey = useMemo(
+    () => contentKey({ name: "", nodes: nodes.map(fromFlowNode), edges: edges.map(fromFlowEdge) }),
+    [nodes, edges],
+  );
+  const { save, dirty, saveError, milestoneRef } = useCanvasSave(doc.id, snapshot, currentKey, library, flushRef, onDirty);
   /** 改动之前调一次:把「改之前」压进撤销栈,清空重做栈。 */
   const beginChange = useCallback(() => {
     pastRef.current = [...pastRef.current.slice(-(HISTORY_LIMIT - 1)), snapshot()];
@@ -189,51 +186,6 @@ export function Editor({ doc, versions, onSave, onDirty }: {
     restore(next);
     bump();
   }, [restore, snapshot]);
-
-  const currentKey = useMemo(
-    () => contentKey({ name: "", nodes: nodes.map(fromFlowNode), edges: edges.map(fromFlowEdge) }),
-    [nodes, edges],
-  );
-  const dirty = currentKey !== savedKey;
-  /** 上一次保存为什么没写进去(没有就是 null)。一直挂在顶栏上,不是弹一下就没了 */
-  const [saveError, setSaveError] = useState<string | null>(null);
-  useEffect(() => { onDirty({ dirty, failed: !!saveError }); }, [dirty, saveError, onDirty]);
-
-  /* 只有真的写进去了才算「已保存」—— 以前不管写没写进去都标成已保存,
-     存储拒收时只弹一下红字,人一退出,画的东西就回退到上一次真正存上的样子。 */
-  const milestoneRef = useRef(false);
-  const save = useCallback((auto = false) => {
-    const snap = snapshot();
-    const result = onSave(doc.id, snap.nodes, snap.edges, milestoneRef.current);
-    if (result.ok) milestoneRef.current = false;
-    if (result.ok) {
-      setSavedKey(contentKey({ name: "", ...snap }));
-      setSaveError(null);
-      if (!auto) toast({ kind: "success", text: result.fixed.length ? `画布已保存(顺手修了 ${result.fixed.length} 处:${result.fixed[0]}…)` : "画布已保存" });
-    } else {
-      const why = (result.error ?? "保存失败").replace(/^Error:\s*/, "").replace(/[。.]+$/, "");
-      setSaveError(why);
-      toast({ kind: "error", text: `画布没保存上:${why}。已另存一份草稿,内容不会丢。` });
-    }
-  }, [doc.id, onSave, snapshot, toast]);
-
-  /* 自动保存:改完停 0.8 秒就存;离开画布(关掉画布、切到别的画布)那一刻再存一次。
-     存不进去时不会每 0.8 秒刷一遍红字 —— 失败后要等内容再变才会重试。 */
-  const saveRef = useRef(save); saveRef.current = save;
-  const pendingRef = useRef(false); pendingRef.current = dirty;
-  const lastTriedRef = useRef<string | null>(null);
-  useEffect(() => {
-    if (!dirty || lastTriedRef.current === currentKey) return;
-    const timer = window.setTimeout(() => { lastTriedRef.current = currentKey; saveRef.current(true); }, 800);
-    return () => window.clearTimeout(timer);
-  }, [dirty, currentKey]);
-  useEffect(() => {
-    const flush = () => { if (pendingRef.current) saveRef.current(true); };
-    // 整个窗口关掉 / 应用退出时组件来不及卸载,靠页面卸载事件兜底
-    window.addEventListener("pagehide", flush);
-    window.addEventListener("beforeunload", flush);
-    return () => { window.removeEventListener("pagehide", flush); window.removeEventListener("beforeunload", flush); flush(); };
-  }, []);
 
   /* ---------- React Flow 回调 ---------- */
   const onNodesChange = useCallback((changes: NodeChange<FlowNode>[]) => {
@@ -553,7 +505,7 @@ export function Editor({ doc, versions, onSave, onDirty }: {
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = (e: KeyboardEvent) => {
     const target = e.target as HTMLElement | null;
-    if (target?.closest?.("input, textarea, select, [contenteditable=true]")) return;
+    if (e.isComposing || wrapRef.current?.closest("[inert]") || target?.closest?.("input, textarea, select, [contenteditable=true], .confirm-modal")) return;
     const mod = e.metaKey || e.ctrlKey;
     const key = e.key.toLowerCase();
     const step = e.shiftKey ? 16 : 1;
@@ -654,7 +606,7 @@ export function Editor({ doc, versions, onSave, onDirty }: {
 
         {saveError && (
           <div className="cv-save-error" role="alert">
-            画布没保存上:{saveError}。已另存一份草稿;改一下再保存会自动重试,修不好的话把这段话发给我。
+            画布保存失败。{saveError}
           </div>
         )}
         <div className="cv-stage">

@@ -13,6 +13,7 @@ import "@fontsource/jetbrains-mono/700.css";
 import { initializeSecureRepositories } from "./lib/secureRepository";
 import "./features/ai/aiConfigRepository";
 import { applyTheme, readStoredTheme } from "./store/themes";
+import { installPreferenceDisplay } from "./store/preferences";
 import "./styles.css";
 /* Shared interaction and motion rules follow the component styles. */
 import "./motion.css";
@@ -20,6 +21,7 @@ import "./features/dashboard/dashboard.css";
 
 // 启动时先应用界面配色,避免等待凭据和工作区加载时闪过默认深色背景。
 applyTheme(readStoredTheme());
+installPreferenceDisplay();
 
 // Load/migrate settings before stores initialize; never connect to a database
 // as part of credential migration.

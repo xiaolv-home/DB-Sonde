@@ -178,6 +178,25 @@ try {
   }
 
   // Roundtrip read back via our zero-dependency parseXlsxWorkbook!
+  const sparseBook = spawnSync('python3', ['-c', [
+    'import io, sys, zipfile',
+    'buf = io.BytesIO()',
+    'with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as x:',
+    ' x.writestr("xl/workbook.xml", \'<workbook><workbookPr date1904="1"/><sheets><sheet name="日期"/></sheets></workbook>\')',
+    ' x.writestr("xl/styles.xml", \'<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"><alignment/></xf></cellXfs></styleSheet>\')',
+    ' x.writestr("xl/sharedStrings.xml", \'<sst><si/><si><t>门店</t></si></sst>\')',
+    ' x.writestr("xl/worksheets/sheet1.xml", \'<worksheet><sheetData><row r="1"/><row r="2"><c r="A2" s="0"/><c r="B2" t="s"><v>1</v></c><c r="C2" s="1"><v>0</v></c></row><row r="3"><c r="A3" t="s"/><c r="B3"><v>47</v></c><c r="C3" s="1"><v>1.5</v></c></row></sheetData></worksheet>\')',
+    'sys.stdout.buffer.write(buf.getvalue())',
+  ].join('\n')]);
+  assert.equal(sparseBook.status, 0, String(sparseBook.stderr));
+  const [sparse] = await m.parseXlsxWorkbook(sparseBook.stdout);
+  assert.deepEqual(sparse.rows, [['', '门店', '1904-01-01'], ['', '47', '1904-01-02 12:00:00']]);
+  const special = ['_x0041_', 'A\rB', '00123', '0.' + '0'.repeat(330) + '9'];
+  const [literals] = await m.parseXlsxWorkbook(await m.buildQueryResultXlsxBytes('special', {
+    columns: special.map((_, i) => ({ name: 'f' + i, typeName: 'DECIMAL' })), rows: [special],
+  }));
+  assert.deepEqual(literals.rows[1], special, 'Excel text escapes and tiny numbers must round-trip');
+
   const parsedSheets = await m.parseImportFile('roundtrip.xlsx', xlsxBytes, true);
   assert.equal(parsedSheets.length, 1);
   assert.deepEqual(parsedSheets[0].headers, ['order_id', 'store_code', 'gmv', 'is_valid']);
@@ -218,6 +237,24 @@ try {
   };
   assert.match(m.buildImportSqlBatch(replacing)[0], /^DELETE FROM /, '清空也必须参与事务');
   assert.throws(() => m.buildImportSqlBatch({...replacing, rows: []}), /没有可追加/);
+  const dbColumns = ['Key', 'KEY', ' amount '].map(name => ({name, dataType: 'integer', nullable: false}));
+  const [csvCase] = await m.parseImportFile('columns.csv', Buffer.from('Key,KEY, amount ,Key,Key_2\n1,2,3,4,5'));
+  const exactDb = [...dbColumns, { name: 'Key_2', dataType: 'integer', nullable: false }];
+  const mapped = m.inferColumnMappings(csvCase, 'postgres', exactDb);
+  assert.deepEqual(mapped.filter(item => item.enabled).map(item => [item.sourceIndex, item.targetName]),
+    [[0, 'Key'], [1, 'KEY'], [2, ' amount '], [4, 'Key_2']], 'generated labels must not map duplicates onto unrelated columns');
+  const [exact, ambiguous, unset] = m.inferColumnMappings({
+    headers: ['Key','key','unknown'], rows:[['3','4','abc']]
+  }, 'postgres', dbColumns);
+  assert.equal(exact.targetName, 'Key');
+  assert.equal(ambiguous.enabled, false);
+  assert.equal(unset.logicalKind, 'integer');
+  assert.equal(unset.nullable, false);
+  const targeted = m.buildImportSqlBatch({...replacing, kind:'postgres', table:' data ',
+    mappings:[exact,{...exact,sourceIndex:1,targetName:'KEY'},{...exact,sourceIndex:2,targetName:' amount '}],
+    rows:[['1','2','3']]});
+  assert.equal(targeted[0], 'DELETE FROM " data "');
+  assert.ok(targeted[1].startsWith('INSERT INTO " data " ("Key", "KEY", " amount ")'));
   const badRow = [...parsedSheets[0].rows[0]];
   badRow[3] = 'unknown';
   assert.throws(() => m.buildImportSqlBatch({...replacing, rows: [badRow]}), /无法识别布尔值/);
@@ -225,6 +262,18 @@ try {
   const preciseMapping = m.inferColumnMappings(precise, 'mysql');
   assert.equal(preciseMapping[0].sqlType, 'DECIMAL(18, 8)');
   assert.match(m.buildImportSqlBatch({...replacing, mappings: preciseMapping, rows: precise.rows})[1], /1234567890\.12345678/);
+
+  // 科学计数法也要在任何写入（尤其是先清空再导入）前验证精度。
+  const decimals = value => m.buildImportSqlBatch({ ...replacing,
+    mappings: [{...preciseMapping[0], sqlType:'DECIMAL(5, 2)'}], rows: [[value]] });
+  assert.throws(() => decimals('1e-3'), /精度/);
+  assert.throws(() => decimals('-1234e0'), /精度/);
+  assert.throws(() => decimals('1e99999999'), /精度/);
+  assert.match(decimals('0012300e-2')[1], /0012300e-2/);
+  assert.match(decimals('9.9999e2')[1], /9.9999e2/);
+  const padded = { headers: ['label'], rows: [[' '.repeat(130) + '门店']] };
+  const [label] = m.inferColumnMappings(padded, 'mysql');
+  assert.ok(Number(label.sqlType.match(/\d+/)[0]) >= 132, 'text widths must include preserved whitespace');
 
   // ==================== 3. EXPLAIN Plan & Safety Guard ====================
   assert.equal(m.resolveExplainTargetSql('DELETE FROM users', undefined, 'mysql').ok, false, 'blocks write statement');

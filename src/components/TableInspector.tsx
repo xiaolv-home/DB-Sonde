@@ -1,4 +1,5 @@
 import { usePanelSwitch } from "../hooks/usePanelSwitch";
+import { GridSectionVisible } from "./GridWindowContext";
 import DataPanel from "./TableDataPanel";
 import { useWorkspaceReady } from "./WorkspaceOpening";
 import { useTableMetadata, type TableSection as Section } from "./useTableMetadata";
@@ -156,17 +157,19 @@ export default function TableInspector({ tab }: { tab: TableTab }) {
             )}
           </div>
           <div style={{ display: section === "data" ? "flex" : "none", flex: 1, minHeight: 0, flexDirection: "column" }}>
-            <DataPanel
-              tab={tab}
-              kind={kind}
-              columns={columns}
-              engine={info?.engine}
-              columnsReady={columnsReady}
-              editable={editable}
-              editHint={editHint}
-              reloadKey={reloadKey}
-              onDirtyChange={setHasUnsavedDataEdits}
-            />
+            <GridSectionVisible.Provider value={section === "data"}>
+              <DataPanel
+                tab={tab}
+                kind={kind}
+                columns={columns}
+                engine={info?.engine}
+                columnsReady={columnsReady}
+                editable={editable}
+                editHint={editHint}
+                reloadKey={reloadKey}
+                onDirtyChange={setHasUnsavedDataEdits}
+              />
+            </GridSectionVisible.Provider>
           </div>
         </div>
       </section>

@@ -2,6 +2,7 @@ import { translate } from "../i18n";
 import { api } from "../lib/api";
 import type { ConnectionConfig } from "../types";
 import type { AppSlice } from "./appTypes";
+import { assertConnectionIdle } from "./connectionActivity";
 import { connKey } from "./stateKeys";
 import { connectionNode } from "./treeModel";
 import { applyConnOrder, loadConnOrder } from "./treePreferences";
@@ -32,7 +33,9 @@ type ConnectionsSlice = AppSlice<
   | "rollbackSession"
 >;
 
-export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
+export const createConnectionsSlice: ConnectionsSlice = (set, get) => {
+  let listVersion = 0;
+  return {
     connections: [],
     connectionsReady: false,
     restoreNotice: {},
@@ -47,7 +50,13 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
         set({ dialogOpen: false, dialogEditing: undefined });
     },
     async refreshConnections() {
-        const connections = applyConnOrder(await api.listConnections(), loadConnOrder());
+        const version = ++listVersion;
+        const profiles = await api.listConnections().catch(error => {
+            if (version === listVersion) throw error;
+            return null;
+        });
+        if (!profiles || version !== listVersion) return;
+        const connections = applyConnOrder(profiles, loadConnOrder());
         const live = new Map(connections.map(connection => [connection.id, connection]));
         const invalidated = new Set(get().connections.flatMap(previous => {
             const next = live.get(previous.id);
@@ -69,7 +78,10 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
             else
                 nodes[key] = { ...nodes[key], label: c.name };
         }
-        set({ connections, nodes, rootKeys, meta, catalogs, autocommit, connectionsReady: true, connectionsError: undefined });
+        const restoreNotice = Object.fromEntries(Object.entries(state.restoreNotice).filter(([id]) => keep(id)));
+        const passwordPromptId = state.passwordPromptId && keep(state.passwordPromptId) ? state.passwordPromptId : undefined;
+        set({ connections, nodes, rootKeys, meta, catalogs, autocommit, restoreNotice, passwordPromptId,
+            connectionsReady: true, connectionsError: undefined });
         // A tab that outlives its connection is stranded: it cannot connect and it
         // cannot close itself, so it sits on "connect and open" forever — and since
         // the workspace is persisted, restarting brings it right back. Clean up here
@@ -82,6 +94,8 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
                 get().closeTab(tab.id, true);
     },
     async deleteConnection(id) {
+        assertConnectionIdle(get(), id);
+        if (get().autocommit[id] === false) throw new Error(translate(get().language, "connection.manualDelete"));
         await api.deleteConnection(id);
         sessionPasswords.delete(id);
         await get().refreshConnections();
@@ -95,8 +109,12 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
             get().showToast({ kind: "error", text: translate(get().language, "connection.missing") });
             return;
         }
+        const stillCurrent = () => {
+            const current = get().connections.find(c => c.id === id);
+            return current && !connectionEndpointChanged(config, current);
+        };
         const needsPassword = config.kind !== "sqlite";
-        if (get().connecting[id])
+        if (get().connecting[id] || get().meta[id])
             return;
         if (password != null)
             sessionPasswords.set(id, password);
@@ -108,6 +126,7 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
         });
         try {
             const meta = await api.connect(id, sessionPassword);
+            if (!stillCurrent()) return;
             set((s) => ({
                 meta: { ...s.meta, [id]: meta },
                 autocommit: { ...s.autocommit, [id]: true },
@@ -122,6 +141,7 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
                 }));
                 await get().loadChildren(key);
             }
+            if (get().meta[id] !== meta) return;
             void get().loadCatalog(id, meta.currentDatabase);
             if (source === "manual" || meta.credentialWarning) get().showToast({
                 kind: meta.credentialWarning ? "warn" : "success",
@@ -131,6 +151,7 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
             });
         }
         catch (e) {
+            if (!stillCurrent()) return;
             const credentialMissing = String(e).includes("CREDENTIAL_REQUIRED");
             const credentialRejected = String(e).includes("CREDENTIAL_REJECTED");
             const message = translate(get().language, credentialMissing ? "workspace.noSavedSecret"
@@ -160,6 +181,7 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
         set({ passwordPromptId: undefined });
     },
     async disconnect(id) {
+        assertConnectionIdle(get(), id);
         await api.disconnect(id);
         const meta = { ...get().meta };
         delete meta[id];
@@ -188,7 +210,9 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     async setAutocommit(connId, enabled, database) {
         try {
             const commitsSession = enabled && get().autocommit[connId] === false;
+            const session = get().meta[connId];
             await api.setAutocommit(connId, enabled, database);
+            if (get().meta[connId] !== session) return;
             set((s) => ({ autocommit: { ...s.autocommit, [connId]: enabled } }));
             if (commitsSession) void get().refreshNode(connKey(connId), { silent: true, deep: true });
         } catch (e) {
@@ -197,7 +221,9 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     },
     async commitSession(connId) {
         try {
+            const session = get().meta[connId];
             await api.commitSession(connId);
+            if (get().meta[connId] !== session) return;
             void get().refreshNode(connKey(connId), { silent: true, deep: true });
             get().showToast({ kind: "success", text: translate(get().language, "tx.committed") });
         }
@@ -207,7 +233,9 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
     },
     async rollbackSession(connId) {
         try {
+            const session = get().meta[connId];
             await api.rollbackSession(connId);
+            if (get().meta[connId] !== session) return;
             // Invalidate open inspectors. Keep drafts until explicitly discarded or saved.
             set(s => ({ tabs: s.tabs.map(tab => {
                 if (tab.connId !== connId) return tab;
@@ -225,4 +253,5 @@ export const createConnectionsSlice: ConnectionsSlice = (set, get) => ({
             get().showToast({ kind: "error", text: String(e) });
         }
     }
-});
+  };
+};

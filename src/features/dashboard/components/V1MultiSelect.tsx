@@ -2,11 +2,16 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Check, ChevronDown, Search, X } from "lucide-react";
 
-export interface V1SelectOption { value: string; label: string }
+const PAGE = 80;
 
 interface Props {
   ariaLabel: string;
-  options: V1SelectOption[];
+  options: string[];
+  fallback?: () => string[];
+  sourceKey?: object;
+  loading?: boolean;
+  failed?: boolean;
+  truncated?: boolean;
   values: string[];
   onChange: (values: string[]) => void;
   placeholder?: string;
@@ -14,9 +19,11 @@ interface Props {
   onOpen?: () => void;
 }
 
-export default function V1MultiSelect({ ariaLabel, options, values, onChange, placeholder = "请选择", searchable = false, onOpen }: Props) {
+export default function V1MultiSelect({ ariaLabel, options, fallback, sourceKey, values, onChange, placeholder = "请选择", searchable = false, onOpen, loading, failed, truncated }: Props) {
+  const [sample, setSample] = useState<{ source?: object; values: string[] }>();
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const [limit, setLimit] = useState(PAGE);
   const [position, setPosition] = useState({ top: 0, left: 0, width: 220, maxHeight: 360 });
   const rootRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -46,40 +53,65 @@ export default function V1MultiSelect({ ariaLabel, options, values, onChange, pl
       const target = event.target as Node;
       if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
     };
+    const dismiss = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    document.addEventListener("keydown", dismiss);
     document.addEventListener("mousedown", close);
     window.addEventListener("resize", place);
     window.addEventListener("scroll", place, true);
-    return () => { document.removeEventListener("mousedown", close); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+    return () => { document.removeEventListener("keydown", dismiss); document.removeEventListener("mousedown", close); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
   }, [open]);
 
-  const labels = new Map(options.map((option) => [option.value, option.label]));
-  const filtered = options.filter((option) => !query || option.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const term = query.trim().toLowerCase();
+  const choices = loading && !options.length && sample && sample.source === sourceKey ? sample.values : options;
+  const filtered = open && term ? choices.filter(option => option.toLowerCase().includes(term)) : choices;
   const toggle = (value: string) => onChange(values.includes(value) ? values.filter((item) => item !== value) : [...values, value]);
   /* onOpen 会去查候选值(里面 setState),不能放在 setOpen 的 updater 里 ——
      那个函数 React 在渲染期间调,渲染里改别的组件的 state 会报
      "Cannot update a component while rendering a different component"。 */
   const toggleOpen = () => {
-    if (!open) onOpen?.();
+    if (!open) {
+      setQuery("");
+      setSample({ source: sourceKey, values: options.length ? options : fallback?.() ?? [] });
+      setLimit(PAGE);
+      onOpen?.();
+    }
     setOpen((value) => !value);
   };
   return (
     <div ref={rootRef} className={`dash-v1-multi ${open ? "open" : ""}`}>
-      <div className="dash-v1-multi-trigger" role="combobox" aria-label={ariaLabel} aria-expanded={open} tabIndex={0} onClick={toggleOpen} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleOpen(); } }}>
+      <div className="dash-v1-multi-trigger" role="combobox" aria-label={ariaLabel} aria-expanded={open} tabIndex={0} onMouseEnter={onOpen} onFocus={onOpen} onClick={toggleOpen} onKeyDown={(event) => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleOpen(); } }}>
         <div className="dash-v1-multi-values">
           {values.length === 0 && <span className="placeholder">{placeholder}</span>}
-          {values.map((value) => <span className="dash-v1-multi-chip" key={value}>{labels.get(value) ?? value}<button title="移除" onClick={(event) => { event.stopPropagation(); toggle(value); }}><X size={11} /></button></span>)}
+          {values.map((value) => <span className="dash-v1-multi-chip" key={value}>{value}<button title="移除" onClick={(event) => { event.stopPropagation(); toggle(value); }}><X size={11} /></button></span>)}
         </div>
         <ChevronDown className="dash-v1-multi-chevron" size={14} />
       </div>
       {open && createPortal(
         <div ref={menuRef} className="dash-v1-multi-menu" style={position}>
-          {searchable && <label className="dash-v1-multi-search"><Search size={13} /><input autoFocus placeholder="搜索选项" value={query} onChange={(event) => setQuery(event.target.value)} /></label>}
-          <div className="dash-v1-multi-options">
-            {filtered.length === 0 && <div className="dash-v1-multi-empty">无可选项</div>}
-            {filtered.map((option) => {
-              const selected = values.includes(option.value);
-              return <button type="button" className={selected ? "selected" : ""} key={option.value} onClick={() => toggle(option.value)}><span>{option.label}</span>{selected && <Check size={14} />}</button>;
+          {(searchable || query) && <label className="dash-v1-multi-search"><Search size={13} />
+            <input autoFocus placeholder={loading || truncated ? "搜索或输入完整值后回车" : "搜索选项"}
+              value={query} onChange={(event) => { setQuery(event.target.value); setLimit(PAGE); }}
+              onKeyDown={event => {
+                if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                const typed = query.trim();
+                if (!typed || typed.includes("\u0001")) return;
+                const match = filtered.find(v => v === typed) ?? (!loading && !truncated && filtered.length === 1 ? filtered[0] : undefined);
+                const next = match ?? (loading || truncated || failed ? typed : undefined);
+                if (next && !values.includes(next)) onChange([...values, next]);
+                if (next) setQuery("");
+              }} /></label>}
+          <div className="dash-v1-multi-options" aria-busy={loading} onScroll={({ currentTarget: el }) => {
+            if (limit < filtered.length && el.scrollHeight - el.scrollTop - el.clientHeight < 160) setLimit(n => n + PAGE);
+          }}>
+            {loading ? !filtered.length && <div className="dash-v1-multi-empty" role="status">正在加载{ariaLabel}…</div>
+              : failed ? <button type="button" onClick={onOpen}>加载失败，点击重试</button>
+              : filtered.length === 0 && <div className="dash-v1-multi-empty">{term ? "没有匹配项" : "无可选项"}</div>}
+            {filtered.slice(0, limit).map(option => {
+              const selected = values.includes(option);
+              return <button type="button" className={selected ? "selected" : ""} key={option} onClick={() => toggle(option)}><span>{option}</span>{selected && <Check size={14} />}</button>;
             })}
+            {loading && filtered.length > 0 && <div className="dash-v1-multi-empty" role="status">正在补全选项…</div>}
+            {truncated && limit >= filtered.length && <div className="dash-v1-multi-empty">仅列出前 {options.length} 个选项</div>}
           </div>
         </div>,
         document.body,

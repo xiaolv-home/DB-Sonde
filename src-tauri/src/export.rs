@@ -8,7 +8,7 @@ use crate::error::{AppError, AppResult};
 
 const MAX_EXPORT_BYTES: usize = 100 * 1024 * 1024;
 
-fn safe_base_name(input: &str) -> String {
+pub(crate) fn safe_base_name(input: &str) -> String {
     let value: String = input
         .chars()
         .map(|character| match character {

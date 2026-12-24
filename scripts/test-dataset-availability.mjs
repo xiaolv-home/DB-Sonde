@@ -52,6 +52,28 @@ try {
   await new Promise(r => setImmediate(r));
   assert.equal(reads, 2, 'opening the panel re-reads');
 
+  const [existing] = useDatasets.getState().datasets;
+  const other = {...existing, id:'other'};
+  let release, rejectStale;
+  api.listDatasets = () => new Promise((resolve,reject) => { release = resolve; rejectStale = reject; });
+  const slow = useDatasets.getState().load();
+  const failFirst = rejectStale;
+  const current = useDatasets.getState().load();
+  failFirst(new Error('stale request'));
+  await slow;
+  assert.equal(useDatasets.getState().loading, true);
+  assert.equal(useDatasets.getState().error, undefined);
+  api.saveDataset = async item => item;
+  api.deleteDataset = async () => {};
+  await useDatasets.getState().save({...existing, name:'edited'});
+  await useDatasets.getState().save({...existing, id:'new'});
+  await useDatasets.getState().remove('other');
+  release([existing,other,{...existing,id:'fromDisk'}]);
+  await current;
+  const merged = useDatasets.getState().datasets;
+  assert.deepEqual(merged.map(d => d.id), ['ds1','fromDisk','new']);
+  assert.equal(merged[0].name, 'edited');
+
   // A failed read must not look like "loaded and empty", or the dashboard would
   // tell people to go create a dataset they already have.
   useDatasets.setState({ loaded: false, datasets: [] });
@@ -60,7 +82,7 @@ try {
   assert.equal(useDatasets.getState().loaded, false, 'a failure leaves it unread, not empty');
   assert(useDatasets.getState().error);
 
-  console.log('dataset availability: 9 assertions passed');
+  console.log('dataset availability: load, retry and out-of-order save/delete passed');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

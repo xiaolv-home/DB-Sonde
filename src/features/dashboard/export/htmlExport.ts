@@ -1,6 +1,7 @@
 import tableLayoutSource from "../tableLayout.runtime.js?inline-min";
 import type { BakedDashboard } from "./bake";
 import tableSource from "./table.runtime.js?inline-min";
+import snapshotSource from "./snapshot.runtime.js?inline-min";
 import runtimeSource from "./standalone.runtime.js?inline-min";
 import controlsSource from "./filterControls.runtime.js?inline-min";
 /* 导出 Excel 跟看板用同一份实现(那边是 import,这边原样内联)。 */
@@ -58,9 +59,18 @@ body { background: var(--bg); color: var(--text); font: 14px/1.5 -apple-system, 
 .dash-x-tabbar button { padding: 4px 11px; border: 1px solid var(--border); border-radius: 7px; background: transparent; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
 .dash-x-tabbar button:hover { color: var(--text); }
 .dash-x-tabbar button.on { border-color: var(--accent); background: var(--accent-soft, rgba(90,130,255,.14)); color: var(--accent); }
-.dash-x-tabpane { flex: 1; min-height: 0; min-width: 0; }
+.dash-x-tabpane { overflow: auto; flex: 1; min-height: 0; min-width: 0; }
 .dash-x-tabpane .dash-x-grid { grid-auto-rows: 86px; }
 .dash-component-filters { margin: 0 0 8px; padding: 0 0 8px; background: transparent; }
+.dash-x-scope { font-size: 13px; color: var(--text-2); padding: 0 2px 12px; }
+.dash-x-reset { color: var(--text-2); border: 0; background: transparent; font-size: 17px; cursor: pointer; }
+.dash-x-reset:hover { color: var(--accent); }
+.dash-x-card .dash-component-filters { min-height: 0; max-height: 45%; flex-wrap: wrap; overflow: auto; }
+body .dash-daterange-pop { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
+@media(max-width: 520px) {
+  body .dash-daterange-pop { flex-direction: column; }
+  body .dash-daterange-presets { display: flex; flex: none; flex-direction: row; overflow-x: auto; width: min(240px, calc(100vw - 44px)); }
+}
 /* 点表头排序 */
 .dash-x-table th.sortable { cursor: pointer; user-select: none; }
 .dash-x-table th.sortable:hover { color: var(--text); }
@@ -184,6 +194,7 @@ export async function buildDashboardHtml(baked: BakedDashboard): Promise<string>
 <script>window.__DASH__=${json};</script>
 <script>${tableLayoutSource}</script>
 <script>${tableSource}</script>
+<script>${snapshotSource}</script>
 <script>${runtimeSource}</script>
 </body>
 </html>`;

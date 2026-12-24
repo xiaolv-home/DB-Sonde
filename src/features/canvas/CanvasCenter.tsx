@@ -1,12 +1,12 @@
 /* 数据资产里的「链路画布」:列出画过的画布,点一张就打开画布窗口并切到它。
  * 桌面版画布是独立窗口(能和数据库并排看);浏览器预览里没有多窗口,就直接盖在上面。 */
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { PenTool, Plus, Workflow } from "lucide-react";
 import AssetShell from "../assets/AssetShell";
 import { api } from "../../lib/api";
 import { inTauri } from "../../lib/mockBackend";
 import { useApp } from "../../store/appStore";
-import { canvasRepository, loadCanvasesAsync, requestCanvasFocus } from "./canvasRepository";
+import { loadCanvasesAsync, requestCanvasFocus } from "./canvasRepository";
 import "./canvas.css";
 import type { CanvasDoc } from "./canvasModel";
 import { useCanvasCenter } from "./canvasCenterStore";
@@ -25,20 +25,35 @@ export default function CanvasCenter() {
   const open = useCanvasCenter((s) => s.open);
   const [docs, setDocs] = useState<CanvasDoc[]>([]);
   const [inline, setInline] = useState(false);
-  const refreshDocs = () => { void loadCanvasesAsync().then(setDocs); };
+  const request = useRef({ id: 0 });
+  const [error, setError] = useState("");
+  const refreshDocs = () => {
+    const current = request.current;
+    const id = ++current.id;
+    void loadCanvasesAsync(false).then(next => {
+      if (id === current.id) { setDocs(next); setError(""); }
+    }, reason => {
+      if (id === current.id) setError(String(reason));
+    });
+  };
   // 每次打开都重新读;另一个窗口保存时会发 Tauri canvas://updated 事件(非桌面端退回 storage 事件)
-  useEffect(() => { if (open) refreshDocs(); }, [open]);
   useEffect(() => {
     if (!open) return;
+    const current = request.current;
+    let alive = true;
     let unlisten: (() => void) | undefined;
     if (inTauri) {
       void import("@tauri-apps/api/event").then(({ listen }) =>
         listen("canvas://updated", refreshDocs),
-      ).then((fn) => { unlisten = fn; });
-    }
-    const onStorage = (e: StorageEvent) => { if (e.key === "sonde.lineageCanvases.v1") setDocs(canvasRepository.load()); };
+      ).then(fn => {
+        if (alive) { unlisten = fn; refreshDocs(); } else fn();
+      }).catch(() => { if (alive) refreshDocs(); });
+    } else refreshDocs();
+    const onStorage = (e: StorageEvent) => { if (e.key === "sonde.lineageCanvases.v1") refreshDocs(); };
     window.addEventListener("storage", onStorage);
     return () => {
+      alive = false;
+      ++current.id;
       unlisten?.();
       window.removeEventListener("storage", onStorage);
     };
@@ -62,7 +77,12 @@ export default function CanvasCenter() {
       actions={<button className="btn sm primary" onClick={() => launch()}><PenTool size={14} /> 打开画布</button>}
     >
       <div className="cvc-body">
-        {docs.length === 0 ? (
+        {error ? (
+          <div className="cvc-empty" role="alert">
+            <b>读取画布失败</b><span>{error}</span>
+            <button className="btn" onClick={refreshDocs}>重试</button>
+          </div>
+        ) : docs.length === 0 ? (
           <div className="cvc-empty">
             <Workflow size={28} />
             <b>还没有画布</b>

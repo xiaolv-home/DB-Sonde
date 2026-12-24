@@ -168,6 +168,9 @@ export function joinColumnAlias(tableAlias: string, field: string): string {
 export function buildDatasetSql(dataset: Dataset, kind: DbKind | undefined): string {
   const source = dataset.source;
   if (source.kind === "sql") return source.sql.trim();
+  // Saved datasets and widget queries can bypass the studio's save validation.
+  const problem = joinProblem(source);
+  if (problem) throw new Error(problem);
 
   const ref = (schema: string | undefined, table: string, alias: string) =>
     `${qualifiedTable(kind, dataset.database, schema, table)} ${quoteIdent(kind, alias)}`;
@@ -194,16 +197,15 @@ export function buildDatasetSql(dataset: Dataset, kind: DbKind | undefined): str
   ];
   for (const join of source.joins) {
     const on = join.on
-      .filter((c) => c.field && c.targetField)
       .map((c, index) => {
         /* 运算符只认白名单。它直接拼进 ON 子句,而数据集是从磁盘上的 JSON 读回来的 ——
            界面上只能从下拉里选,可文件被手改或损坏时,这儿是一条没人看守的通道。 */
         const op = JOIN_OPS.includes(c.op as DatasetJoinOp) ? c.op : "=";
         const expr = `${col(join.alias, c.field)} ${op} ${col(c.targetAlias, c.targetField)}`;
-        return index === 0 ? expr : `${(c.connector ?? "and").toUpperCase()} ${expr}`;
+        return index === 0 ? expr : `${c.connector === "or" ? "OR" : "AND"} ${expr}`;
       })
       .join(" ");
-    lines.push(`${join.kind === "left" ? "LEFT JOIN" : "INNER JOIN"} ${ref(join.schema, join.table, join.alias)} ON ${on || "1 = 1"}`);
+    lines.push(`${join.kind === "left" ? "LEFT JOIN" : "INNER JOIN"} ${ref(join.schema, join.table, join.alias)} ON ${on}`);
   }
   return lines.join("\n");
 }
@@ -292,18 +294,21 @@ export function validateDataset(dataset: Dataset): string | undefined {
     if (!source.sql.trim()) return "SQL 不能为空";
     return undefined;
   }
+  return joinProblem(source) ?? derivedProblem(dataset);
+}
+
+function joinProblem(source: DatasetSourceJoin): string | undefined {
   if (!source.base.table) return "先选主表";
   const aliases = new Set([source.base.alias]);
   for (const join of source.joins) {
     if (!join.table) return "关联表还没选";
     if (aliases.has(join.alias)) return `表别名「${join.alias}」重复了`;
-    if (join.on.length === 0) return `「${join.table}」还没设关联字段`;
+    if (!join.on.length || join.on.some(c => !c.field || !c.targetField || !c.targetAlias)) return `「${join.table}」的关联字段还没填完整`;
     // 只能关联到已经在 FROM 里的表,否则生成的 SQL 引用不到。
     for (const cond of join.on)
       if (!aliases.has(cond.targetAlias)) return `「${join.table}」关联到了还没加入的表`;
     aliases.add(join.alias);
   }
-  return derivedProblem(dataset);
 }
 
 /**

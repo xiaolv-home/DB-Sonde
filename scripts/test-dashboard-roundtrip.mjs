@@ -87,6 +87,18 @@ try {
   assert.equal(viaFile.from, 'html');
   assert.equal(viaFile.doc.widgets.length, 1);
   const asJson = parseDashboardFile(JSON.stringify({ ...blank, widgets: [widget] }), 'board.json');
+  const marker = "window.__DASH__=";
+  const pageWithMarker = await buildDashboardHtml({...baked,title:marker});
+  assert.equal(parseDashboardFile(pageWithMarker,'marker.html').doc.widgets.length, 1);
+  const legacy = parseDashboardFile("\uFEFF" + JSON.stringify({title:marker,widgets:[widget]}),'legacy.json');
+  assert.equal(legacy.from, 'json');
+  assert.deepEqual(legacy.doc.filters, []);
+  assert.deepEqual(legacy.doc.datasets, []);
+  assert.deepEqual(legacy.doc.metrics, []);
+  assert.throws(() => parseDashboardFile('{"schemaVersion":999,"widgets":[]}', 'newer.json'), /版本/);
+  assert.throws(() => parseDashboardFile('{"widgets":[null]}', 'broken.json'), /格式/);
+  assert.throws(() => parseDashboardFile(JSON.stringify({widgets:[widget,widget]}), 'dup.json'), /重复/);
+  assert.throws(() => parseDashboardFile('{"widgets":[],"filters":[{"id":"x"}]}', 'bad.json'), /筛选/);
   assert.equal(asJson.from, 'json');
   assert.equal(asJson.doc.widgets.length, 1, 'JSON import still works');
 

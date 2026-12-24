@@ -97,6 +97,16 @@ function WidgetRenderer({ retry, onTableChange, staticRender, widget, runtime, m
       <span title={friendly}>{friendly}</span>{retryButton}</div>;
   }
   const result = runtime?.result;
+  if (result && !result.rows.length) {
+    return withLoading(
+      <div className="dash-widget-state" role="status">
+        当前筛选范围内暂无数据
+        {drillPath?.length && onDrillTo ? (
+          <button type="button" className="btn sm" onClick={() => onDrillTo(widget.id, drillPath.length - 1)}>返回上一层</button>
+        ) : null}
+      </div>,
+    );
+  }
   if (!result || result.columns.length === 0) {
     return <div className="dash-widget-state">{t("dashboard.runAndBind")}</div>;
   }

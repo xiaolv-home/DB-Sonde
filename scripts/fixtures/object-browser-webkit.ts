@@ -38,15 +38,19 @@ export async function checkObjectBrowser(base: DatabaseTab, tests: string[]) {
 
   const tabs = ['north', 'south', 'east', 'west'].map(database => ({ ...base, id: database, database, title: database }));
   const activate = (id: string) => document.getElementById('open-tab-' + id)!.click();
+  let updated = false;
+  let finish!: () => void;
+  const slow = new Promise<void>(resolve => { finish = resolve; });
   let failTables = false;
   let failRoutines = false;
   let release!: () => void;
   const pending = new Promise<void>(resolve => { release = resolve; });
   api.listTables = async (_, db) => {
     if (failTables) throw Error('tables offline');
+    if (updated && db === 'north') await slow;
     return [
       ...Array.from({ length: 289 }, (_, i) => ({
-        name: db + '_t' + i, kind: 'table' as const, estimatedRows: i ? i : null, comment: i === 287 ? 'unique note' : '',
+        name: db + '_t' + i, kind: 'table' as const, estimatedRows: i ? i : null, comment: i === 287 ? 'unique note' : updated && i === 8 ? 'fresh note' : '',
       })),
       ...Array.from({ length: 15 }, (_, i) => ({ name: db + '_v' + i, kind: 'view' as const })),
     ];
@@ -97,13 +101,33 @@ export async function checkObjectBrowser(base: DatabaseTab, tests: string[]) {
   await expectFirst('north_t120');
   search('UNIQUE NOTE');
   await expectFirst('north_t287');
+  const scroller = get('.object-grid-wrap');
+  scroller.scrollLeft = 92;
+  await paint();
+  if (scroller.scrollLeft !== 92) throw Error('expected horizontally scrollable object list');
   search('no matching object');
   await visible(() => !!active('.object-state'), 'missing empty result');
   search('');
   await expectFirst('north_t0');
+  if (scroller.scrollLeft !== 92) throw Error('empty search reset the object list to the first column');
   get('.browser-objects th:nth-child(4)').click();
   await expectFirst('north_t1');
   get('.browser-objects th:nth-child(4)').click();
+  await expectFirst('north_t288');
+  if (scroller.scrollLeft !== 92) throw Error('object sort moved columns');
+  search('fresh note');
+  await visible(() => !!active('.object-state'), 'expected no matches before refresh');
+  updated = true;
+  get('.database-browser .ti-header button:last-child').click();
+  await visible(() => scroller.getAttribute('aria-busy') === 'true', 'refresh not pending');
+  activate('south');
+  await expectFirst('south_t0');
+  finish();
+  await visible(() => scroller.getAttribute('aria-busy') === 'false', 'background refresh did not complete');
+  activate('north');
+  await expectFirst('north_t8');
+  if (scroller.scrollLeft !== 92) throw Error('hidden search recovery moved columns ' + scroller.scrollLeft);
+  search('');
   await expectFirst('north_t288');
   tests.push('browser: restore scrolled rows after eviction, clear searches, sort both ways with missing counts');
 

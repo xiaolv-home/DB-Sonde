@@ -28,13 +28,15 @@ export function createWidgetLoader(publish: (runtime: Record<string, DashboardRu
   async function run(entry: Entry, kind?: Comparison) {
     const { plan } = entry;
     try {
-      const result = await read(plan, kind ? comparisonDataset(plan.dataset, kind) : plan.dataset);
+      const dataset = kind ? comparisonDataset(plan.dataset, kind, plan.dateLimit) : plan.dataset;
+      if (!dataset) return;
+      const result = await read(plan, dataset);
       if (!current(entry)) return;
       if (kind) {
         entry.data = { ...entry.data, comparison: { ...entry.data.comparison, [kind]: result } };
       } else {
         entry.data = { loading: false, result };
-        if (plan.compare) entry.pending = ["period", "year"];
+        if (plan.compare && result.rows.length) entry.pending = ["period", "year"];
       }
       emit();
     } catch (error) {

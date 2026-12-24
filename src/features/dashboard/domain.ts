@@ -52,6 +52,8 @@ export interface DashboardDataset {
   /** 维度字段 → 中文显示名(来自指标中心)。表格/检查器用它显示,底层查询仍用字段名。 */
   dimensionLabels?: Record<string, string>;
   metricScope?: import("../metrics/queryPlan").QueryScope;
+  /** 指标模板的默认查询月份只用于初始展示，不能限制用户手动选的日期。 */
+  usesDefaultDates?: boolean;
   /**
    * 数据集模型下的重编译原料(运行时产物,不落库)。
    *
@@ -689,6 +691,7 @@ export function normalizeDashboard(value: unknown): DashboardDocument {
           return {
             ...fallback,
             ...raw,
+            type,
             visible: raw.visible !== false,
             filtersEnabled: raw.filtersEnabled === true,
             filterFields: Array.isArray(raw.filterFields)

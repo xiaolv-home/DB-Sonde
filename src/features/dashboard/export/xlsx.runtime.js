@@ -76,9 +76,22 @@
   // ---- xlsx ----
   var XML_BAD = new RegExp("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u001F]", "g");
   function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
+    return String(s).replace(/_x(?=[0-9A-Fa-f]{4}_)/g, "_x005F_x").replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" }[c];
-    }).replace(XML_BAD, "");
+    }).replace(XML_BAD, function (ch) {
+      return "_x" + ch.charCodeAt(0).toString(16).padStart(4, "0") + "_";
+    }).replace(/\r/g, "_x000D_");
+  }
+  // Same precision rules as classifyXlsxCell. This file also runs standalone in the offline HTML.
+  function excelNumber(value) {
+    if (typeof value === "number") {
+      return Number.isInteger(value) && Math.abs(value) >= 1e15 ? NaN : value;
+    }
+    if (typeof value !== "string" || !/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)) return NaN;
+    var digits = value.replace(/^-?0*\.?0*/, "").replace(".", "");
+    if (digits.length > 15) return NaN;
+    var n = Number(value);
+    return n === 0 && /[1-9]/.test(value) ? NaN : n;
   }
   function colName(n) {
     var s = "";
@@ -128,7 +141,7 @@
         var v = rows[r][i2];
         if (v == null || v === "") continue;
         var ref = colName(i2) + (r + 2);
-        var num = numeric[i2] ? Number(v) : NaN;
+        var num = numeric[i2] ? excelNumber(v) : NaN;
         if (numeric[i2] && isFinite(num)) cells += '<c r="' + ref + '" s="' + styleOf[columns[i2].decimals] + '"><v>' + num + "</v></c>";
         else cells += '<c r="' + ref + '" t="s"><v>' + sref(String(v)) + "</v></c>";
       }

@@ -1,3 +1,4 @@
+import { usePreferences } from "../store/preferences";
 import { useEffect, useMemo } from "react";
 import ReactEChartsCore from "echarts-for-react/lib/core";
 import * as echarts from "echarts/core";
@@ -37,6 +38,8 @@ interface Props {
 }
 
 export default function ChartView({ result, chartX, chartY, onChange }: Props) {
+  const dataSize = usePreferences(s => s.dataSize);
+  const reduceMotion = usePreferences(s => s.reduceMotion);
   const theme = useApp((s) => s.theme);
   const { columns, rows } = result;
 
@@ -91,18 +94,19 @@ export default function ChartView({ result, chartX, chartY, onChange }: Props) {
 
     return {
       color: PALETTE,
+      animation: !reduceMotion,
       backgroundColor: "transparent",
-      textStyle: { color: text, fontFamily: "inherit" },
+      textStyle: { fontSize: dataSize - 1, color: text, fontFamily: "inherit" },
       grid: { left: 56, right: 24, top: 34, bottom: 46 },
       tooltip: {
         trigger: "axis",
         backgroundColor: css("--surface-3"),
         borderColor: css("--border-2"),
-        textStyle: { color: css("--text") },
+        textStyle: { fontSize: dataSize + 1, color: css("--text") },
       },
       legend: {
         top: 6,
-        textStyle: { color: text },
+        textStyle: { fontSize: dataSize - 1, color: text },
         icon: "roundRect",
       },
       xAxis: {
@@ -110,17 +114,17 @@ export default function ChartView({ result, chartX, chartY, onChange }: Props) {
         data: xData,
         boundaryGap: false,
         axisLine: { lineStyle: { color: grid } },
-        axisLabel: { color: axis, hideOverlap: true },
+        axisLabel: { fontSize: dataSize - 1, color: axis, hideOverlap: true },
       },
       yAxis: {
         type: "value",
         splitLine: { lineStyle: { color: grid, type: "dashed" } },
-        axisLabel: { color: axis },
+        axisLabel: { fontSize: dataSize - 1, color: axis },
       },
       series,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [columns, rows, chartX, chartY, theme]);
+  }, [columns, rows, chartX, chartY, theme, dataSize, reduceMotion]);
 
   const toggleY = (name: string) => {
     const cur = new Set(chartY ?? []);

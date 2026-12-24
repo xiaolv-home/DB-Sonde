@@ -6,11 +6,12 @@
  * 表是卡片,关联是卡片之间那颗胶囊,点哪个就在原地弹出它的设置。加表时先猜好关联字段
  * (inferJoin),并按已有表里的 xxx_id 推荐下一张 —— 绝大多数时候人只需要看一眼对不对。
  */
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { sql as sqlLang } from "@codemirror/lang-sql";
 import { syntaxHighlighting } from "@codemirror/language";
 import { ArrowRight, Database, Loader2, Plus, ScanSearch, Search, Sparkles, Table2, Trash2, X } from "lucide-react";
+import { createRequestScope } from "../../../lib/requestScope";
 import { useConfirm } from "../../../components/useConfirm";
 import { editorTheme, highlight } from "../../../components/codeEditorTheme";
 import { MenuItem, Pop, Seg } from "../../../components/StudioKit";
@@ -82,6 +83,14 @@ export default function SourceFlow({ dataset, kind, tables, columns, loadColumns
   const [note, setNote] = useState("");
   const [pop, setPop] = useState<{ kind: "base" | "add" | "join"; id?: string; anchor: HTMLElement } | null>(null);
   const source = dataset.source;
+  const [requests] = useState(createRequestScope);
+  const scope = JSON.stringify([dataset.id, dataset.connectionId, dataset.database, source.kind,
+    source.kind === "join" ? source.base : null]);
+  useLayoutEffect(() => {
+    setNote("");
+    setPop(null);
+    return () => requests.invalidate();
+  }, [scope, requests]);
   const generated = (() => { try { return buildDatasetSql(dataset, kind); } catch { return ""; } })();
 
   // 链上每张表都要有列可选
@@ -89,12 +98,19 @@ export default function SourceFlow({ dataset, kind, tables, columns, loadColumns
     if (source.kind !== "join") return;
     if (source.base.table) void loadColumns(source.base.table);
     for (const join of source.joins) if (join.table) void loadColumns(join.table);
-  });
+  }, [source, loadColumns]);
 
   const switchTo = async (mode: "join" | "sql") => {
     if (mode === source.kind) return;
     // 关联转成 SQL 接着改;还没选表就从空白开始
-    if (mode === "sql") { onChange({ kind: "sql", sql: source.kind === "join" && source.base.table ? generated : "" }); return; }
+    if (mode === "sql") {
+      if (source.kind === "join" && source.base.table && !generated) {
+        setNote("请先补全关联条件，再转换成 SQL。");
+        return;
+      }
+      onChange({ kind: "sql", sql: generated });
+      return;
+    }
     if (source.kind === "sql" && source.sql.trim()
       && !(await askConfirm("切回「选表」要从头选表,现在这段 SQL 会丢掉(没有撤销)。", "丢掉这段 SQL?", "丢掉,重新选表"))) return;
     onChange({ kind: "join", base: { table: "", alias: "t1" }, joins: [], columns: [] });
@@ -143,8 +159,11 @@ export default function SourceFlow({ dataset, kind, tables, columns, loadColumns
   /** 加一张表:先猜它挂到哪张已有的表上、按哪两个字段对上。等列读回来再按「那一刻」的来源加。 */
   const addJoin = async (table: string) => {
     setPop(null);
+    const current = requests.capture();
     const fields = await loadColumns(table);
+    if (!current()) return;
     const known = await Promise.all(existing.map(async (t) => ({ ...t, fields: await loadColumns(t.table) })));
+    if (!current()) return;
     const guess = guessJoinAcross(table, fields, known);
     let id = "";
     onChange((prev) => {
@@ -162,6 +181,7 @@ export default function SourceFlow({ dataset, kind, tables, columns, loadColumns
     setNote(guess ? `「${table}」已按 ${guess.reason} 关联 —— 不对就点中间那颗胶囊改` : `「${table}」和已有的表没有看起来能对上的字段,点中间那颗胶囊选一下`);
     // 猜不出来就直接把关联设置打开,省一次点击
     if (!guess) requestAnimationFrame(() => {
+      if (!current()) return;
       const chip = document.querySelector<HTMLElement>(`[data-join="${id}"]`);
       if (chip) setPop({ kind: "join", id, anchor: chip });
     });

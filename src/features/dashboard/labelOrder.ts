@@ -12,11 +12,15 @@ export interface LabelOrderSpec {
 }
 
 interface OrderApi {
+  compareTableValues(a: unknown, b: unknown, dir: "asc" | "desc"): number;
   orderLabels(labels: string[], spec: { dimension: string; metric: { dir: string; valueOf: (label: string) => number } | null }): string[];
   orderSpecOf(widget: DashboardWidget, xField: string, metricKeys: string[], xIsTime: boolean): LabelOrderSpec;
 }
 
 const api = () => (globalThis as unknown as { __DASH_ORDER__: OrderApi }).__DASH_ORDER__;
+
+export const compareTableValues = (a: unknown, b: unknown, dir: "asc" | "desc") =>
+  api().compareTableValues(a, b, dir);
 
 /** 读出这个组件想怎么排(指标优先于维度)。 */
 export const orderSpecOf = (widget: DashboardWidget, xField: string, metricKeys: string[], xIsTime: boolean): LabelOrderSpec =>

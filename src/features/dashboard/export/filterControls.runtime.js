@@ -64,7 +64,12 @@
       close();
     };
     document.addEventListener("mousedown", onDoc);
-    return function () { document.removeEventListener("mousedown", onDoc); };
+    var onKey = function (e) { if (e.key === "Escape") close(); };
+    document.addEventListener("keydown", onKey);
+    return function () {
+      document.removeEventListener("mousedown", onDoc);
+      document.removeEventListener("keydown", onKey);
+    };
   }
 
   // ---- 多选(对齐 V1MultiSelect.tsx) ----
@@ -73,6 +78,7 @@
     var root = el("div", "dash-v1-multi");
     var trigger = el("div", "dash-v1-multi-trigger");
     trigger.setAttribute("role", "combobox");
+    trigger.setAttribute("aria-expanded", "false");
     trigger.setAttribute("aria-label", opts.ariaLabel || "");
     trigger.tabIndex = 0;
     var valueBox = el("div", "dash-v1-multi-values");
@@ -80,7 +86,7 @@
     trigger.appendChild(icon(14, ICON.chevronDown, "dash-v1-multi-chevron"));
     root.appendChild(trigger);
 
-    var labelOf = {};
+    var labelOf = Object.create(null);
     (opts.options || []).forEach(function (o) { labelOf[o.value] = o.label; });
 
     var menu = null, detach = null, query = "";
@@ -104,13 +110,10 @@
         valueBox.appendChild(chip);
       });
     }
-    var optionBox = null;
-    function paintOptions() {
-      optionBox.innerHTML = "";
-      var q = query.trim().toLowerCase();
-      var list = (opts.options || []).filter(function (o) { return !q || String(o.label).toLowerCase().indexOf(q) >= 0; });
-      if (!list.length) { optionBox.appendChild(el("div", "dash-v1-multi-empty", "无可选项")); return; }
-      list.forEach(function (o) {
+    var optionBox = null, list = [], visible = 80;
+    function appendPage() {
+      var end = Math.min(list.length, optionBox.childElementCount + 80);
+      list.slice(optionBox.childElementCount, end).forEach(function (o) {
         var b = el("button", values.indexOf(o.value) >= 0 ? "selected" : null);
         b.type = "button";
         b.appendChild(el("span", null, o.label));
@@ -119,12 +122,24 @@
         optionBox.appendChild(b);
       });
     }
+    function paintOptions(reset) {
+      var top = reset ? 0 : optionBox.scrollTop;
+      visible = reset ? 80 : Math.max(80, optionBox.childElementCount);
+      optionBox.textContent = "";
+      var q = query.trim().toLowerCase();
+      list = q ? opts.options.filter(function (o) { return String(o.label).toLowerCase().includes(q); }) : opts.options;
+      if (!list.length) { optionBox.appendChild(el("div", "dash-v1-multi-empty", q ? "没有匹配项" : "无可选项")); return; }
+      while (optionBox.childElementCount < Math.min(visible, list.length)) appendPage();
+      optionBox.scrollTop = top;
+    }
     function close() {
       if (!menu) return;
       if (detach) detach();
       window.removeEventListener("resize", reposition);
       window.removeEventListener("scroll", reposition, true);
       menu.remove(); menu = null; detach = null; query = "";
+      optionBox = null; list = [];
+      trigger.setAttribute("aria-expanded", "false");
       root.className = "dash-v1-multi";
     }
     function reposition() { if (menu) placeMenu(trigger, menu, 220); }
@@ -136,12 +151,16 @@
         lab.appendChild(icon(13, ICON.search));
         var input = document.createElement("input");
         input.placeholder = "搜索选项";
-        input.oninput = function () { query = input.value; paintOptions(); };
+        input.oninput = function () { query = input.value; paintOptions(true); };
         lab.appendChild(input);
         menu.appendChild(lab);
         setTimeout(function () { input.focus(); }, 0);
       }
       optionBox = el("div", "dash-v1-multi-options");
+      optionBox.onscroll = function () {
+        if (optionBox && optionBox.scrollHeight - optionBox.scrollTop - optionBox.clientHeight < 160) appendPage();
+      };
+      trigger.setAttribute("aria-expanded", "true");
       menu.appendChild(optionBox);
       document.body.appendChild(menu);
       paintOptions();
@@ -189,7 +208,7 @@
     trigger.appendChild(icon(14, ICON.calendar));
     trigger.appendChild(label);
     root.appendChild(trigger);
-    function paintTrigger() { label.textContent = start + " — " + end; }
+    function paintTrigger() { label.textContent = start && end ? start + " — " + end : "全部日期"; }
     paintTrigger();
 
     var pop = null, detach = null;
@@ -205,8 +224,11 @@
     function reposition() {
       if (!pop) return;
       var r = trigger.getBoundingClientRect();
-      pop.style.top = (r.bottom + 6) + "px";
-      pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - 540 - 8)) + "px";
+      var height = pop.offsetHeight, width = pop.offsetWidth;
+      var below = r.bottom + 6;
+      var top = below + height + 8 < window.innerHeight ? below : r.top - 6 - height;
+      pop.style.top = Math.max(8, Math.min(top, window.innerHeight - height - 8)) + "px";
+      pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - width - 8)) + "px";
     }
     // 把两个「代表日」按当前粒度展开成完整区间。
     function expand(a, b) {
@@ -311,6 +333,7 @@
           var cls = "dash-cal-day" + (inMonth ? "" : " other") + (s === today ? " today" : "");
           var b = el("button", cls, String(day.getDate()));
           b.type = "button";
+          b.setAttribute("aria-label", s);
           b.onclick = function () { pick(s); };
           b.onmouseenter = function () { if (pending) { hover = s; applyHighlight(); } };
           cells.push({ key: s, node: b, kind: "day", cls: cls });
@@ -323,6 +346,7 @@
 
     trigger.onclick = function () {
       if (pop) { close(); return; }
+      mode = "day"; pending = null;
       pop = el("div", "dash-daterange-pop");
       var pre = el("div", "dash-daterange-presets");
       var active = null;
@@ -358,8 +382,8 @@
       pop.appendChild(cal);
 
       document.body.appendChild(pop);
-      view = parseYmd(end || start); view = new Date(view.getFullYear(), view.getMonth(), 1);
-      pending = null; mode = "day";
+      view = end || start ? parseYmd(end || start) : startOfToday();
+      view = new Date(view.getFullYear(), view.getMonth(), 1);
       paintBody();
       reposition();
       detach = closeOnOutside([root, pop], close);

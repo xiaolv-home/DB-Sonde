@@ -52,7 +52,7 @@ globalThis.__DASH_TABLE__ = function (helpers) {
     };
     var cell = function (value, metric) {
       var td = document.createElement("td");
-      if (metric) { td.textContent = fmt(numberValue(value), metric.decimals, to.grouping === true) + (metric.unit || ""); td.className = "num"; }
+      if (metric && value != null) { td.textContent = fmt(numberValue(value), metric.decimals, to.grouping === true) + (metric.unit || ""); td.className = "num"; }
       else td.textContent = value == null ? "" : String(value);
       return td;
     };
@@ -67,6 +67,7 @@ globalThis.__DASH_TABLE__ = function (helpers) {
     /* 点表头排序。离线页面里数据全在文件里,排序就是把行重排一遍再重画 ——
        跟看板上一个操作方式:点一下升序,再点降序,第三下回到原样。 */
     var st2 = stateOf(bw.widget.id);
+    wrap.onscroll = function () { st2.left = wrap.scrollLeft; };
     if (!st2.sort) st2.sort = null;
     var sortable = function (th, key, compare) {
       th.className = (th.className ? th.className + " " : "") + "sortable";
@@ -80,38 +81,32 @@ globalThis.__DASH_TABLE__ = function (helpers) {
         if (!st2.sort || st2.sort.key !== key) st2.sort = { key: key, dir: "asc", compare: compare };
         else if (st2.sort.dir === "asc") st2.sort = { key: key, dir: "desc", compare: compare };
         else st2.sort = null;
+        st2.left = wrap.scrollLeft;
+        st2.page = 0;
         renderTable(bw, body);
       };
       return th;
     };
-    /* 数字按大小比,文本按拼音比(numeric 让「2 号店」排在「10 号店」前面)。
-       空值永远排最后 —— 不管升序降序,一屏的空格挡在前面没法看。 */
-    var compareValues = function (a, b) {
-      var ea = a == null || a === "", eb = b == null || b === "";
-      if (ea || eb) return ea && eb ? 0 : (ea ? 1 : -1);
-      var na = Number(a), nb = Number(b);
-      if (isFinite(na) && isFinite(nb)) return na - nb;
-      return String(a).localeCompare(String(b), "zh-CN", { numeric: true });
-    };
     var applySort = function (list, valueOf) {
       if (!st2.sort) return list;
-      var dir = st2.sort.dir === "asc" ? 1 : -1;
+      var dir = st2.sort.dir;
       var keyed = list.map(function (item, i) { return { item: item, i: i, v: valueOf(item) }; });
       keyed.sort(function (x, y) {
-        var c = compareValues(x.v, y.v);
+        var c = globalThis.__DASH_ORDER__.compareTableValues(x.v, y.v, dir);
         // 并列时保持原来的先后,免得每次重排结果都不一样
-        return c !== 0 ? c * dir : x.i - y.i;
+        return c || x.i - y.i;
       });
       return keyed.map(function (k) { return k.item; });
     };
     var paint = function () {};
     /* 导出用的列和行 —— 跟屏幕上看到的一致(透视就导透视,平铺就导平铺)。
        指标列给 decimals,让它在 Excel 里是真数字而不是「1,234.56」这样的文本。 */
-    var exportCols = [], exportRows = [];
+    // Avoid allocating a second table on every filter/sort/page change.
+    var exportCols = [], exportRows;
 
     if (pivot) {
       var rowDims = dimSpecs.filter(function (s) { return colDims.indexOf(s) < 0; });
-      var pivotKeys = [], seenKey = {}, groups = {}, order = [];
+      var pivotKeys = [], seenKey = Object.create(null), groups = Object.create(null), order = [];
       /* 列头按层保留(大区一行、主管一行),不是拼成「北京大区 / 刘海涛」挤进一格。
          用 SOH 连接只是为了当 map 的键,渲染时再拆开。 */
       var keyOf = function (r, list) { return list.map(function (s) { return String(r[s.ci] == null ? "" : r[s.ci]); }).join("\u0001"); };
@@ -119,7 +114,7 @@ globalThis.__DASH_TABLE__ = function (helpers) {
         var pk = keyOf(r, colDims);
         if (!seenKey[pk]) { seenKey[pk] = 1; pivotKeys.push(pk); }
         var rk = keyOf(r, rowDims);
-        if (!groups[rk]) { groups[rk] = { dims: rowDims.map(function (s) { return r[s.ci]; }), vals: {} }; order.push(rk); }
+        if (!groups[rk]) { groups[rk] = { dims: rowDims.map(function (s) { return r[s.ci]; }), vals: Object.create(null) }; order.push(rk); }
         primary.forEach(function (m) { groups[rk].vals[pk + "\u0001" + m.key] = r[m.ci]; });
       });
       /* 列维度有几个就有几行表头,每行把「这一层连同它上面所有层」都相同的合并 ——
@@ -191,7 +186,7 @@ globalThis.__DASH_TABLE__ = function (helpers) {
         var prefix = pk.split("\u0001").join(" · ");
         primary.forEach(function (m) { exportCols.push({ label: prefix + " · " + metricLabel(m), decimals: m.decimals == null ? 2 : m.decimals }); });
       });
-      exportRows = sortedOrder.map(function (rk) {
+      exportRows = () => sortedOrder.map(function (rk) {
         var g = groups[rk];
         var row = g.dims.slice();
         pivotKeys.forEach(function (pk) { primary.forEach(function (m) { row.push(g.vals[pk + "\u0001" + m.key]); }); });
@@ -211,7 +206,7 @@ globalThis.__DASH_TABLE__ = function (helpers) {
       });
       totalRows = flatRows.length;
       exportCols = specs.map(function (s2) { return s2.metric ? { label: s2.label, decimals: s2.metric.decimals == null ? 2 : s2.metric.decimals } : { label: s2.label }; });
-      exportRows = flatRows.map(function (r) { return specs.map(function (s2) { return r[s2.ci]; }); });
+      exportRows = () => flatRows.map(function (r) { return specs.map(function (s2) { return r[s2.ci]; }); });
       paint = function (page) {
         tbody.innerHTML = "";  // 表格的行容器,里面不会有图表实例
         flatRows.slice(page * pageSize, (page + 1) * pageSize).forEach(function (r) {
@@ -231,7 +226,7 @@ globalThis.__DASH_TABLE__ = function (helpers) {
       btn2.textContent = "导出 Excel";
       btn2.onclick = function () {
         btn2.disabled = true;
-        xlsx.exportTable(bw.widget.title || "明细表", exportCols, exportRows).then(function (r) {
+        xlsx.exportTable(bw.widget.title || "明细表", exportCols, exportRows()).then(function (r) {
           btn2.disabled = false;
           if (r.format === "csv") count.textContent = "超出 Excel 单表上限,已导出 CSV";
         }, function () { btn2.disabled = false; btn2.textContent = "导出失败"; });
@@ -243,8 +238,9 @@ globalThis.__DASH_TABLE__ = function (helpers) {
 
     /* 分页。原来是把前五千行一次性建进 DOM —— 一百多列的明细表就是五十多万个单元格,
        打开这个网页要愣好几秒,而且滚动也卡。数据全都在文件里(一行不少),只是一次画一页。 */
-    var page = 0;
+    var page = st2.page || 0;
     var pages = Math.max(1, Math.ceil(totalRows / pageSize));
+    page = Math.min(page, pages - 1);
     var offsets = [];
     var pin = function (row) {
       for (var i = 0; i < row.cells.length; i++) {
@@ -266,13 +262,23 @@ globalThis.__DASH_TABLE__ = function (helpers) {
       Array.from(tbody.rows).forEach(pin);
     }
     function showPage(index) {
+      st2.page = index;
       paint(index);
       Array.from(tbody.rows).forEach(pin);
       wrap.scrollTop = 0;
     }
     resize();
-    new ResizeObserver(resize).observe(wrap);
-    showPage(0);
+    if (typeof ResizeObserver !== "undefined") {
+      var observer = new ResizeObserver(resize);
+      observer.observe(wrap);
+      wrap.releaseLayout = function () { observer.disconnect(); };
+    }
+    showPage(page);
+    requestAnimationFrame(function () {
+      if (!wrap.isConnected) return;
+      resize();
+      wrap.scrollLeft = st2.left || 0;
+    });
     if (pages > 1) {
       var pager = el("div", "dash-x-pager");
       var prev = el("button", null); prev.textContent = "‹";

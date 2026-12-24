@@ -2,7 +2,7 @@ import { parseDelimitedRecords, quoteDelimitedField } from "../lib/delimitedText
 /* 结果表格(ResultGrid)里和 React 无关的那部分:单元格怎么显示 / 复制、选区几何、
  * 行的显示顺序(待插入的行穿插在已加载行之间)、求和条取值、粘贴文本拆格子、值的类型转换、撤销记录的形状。
  * 都是纯函数,组件只管状态和事件。 */
-import type { FilterOp } from "../lib/queryResultView";
+import { cellText, compareCells, type FilterOp } from "../lib/queryResultView";
 import type { Cell } from "../types";
 
 export const DEFAULT_W = 168;
@@ -23,12 +23,7 @@ export function classify(v: Cell): { cls: string; text: string } {
 
 export { isNumericType } from "../lib/columnTypes";
 
-/** Plain-text form of a cell for clipboard copy (NULL → empty, like DBeaver). */
-export function cellText(v: Cell): string {
-  if (v === null || v === undefined) return "";
-  if (typeof v === "object") return JSON.stringify(v);
-  return String(v);
-}
+export { cellText };
 
 export function cellsEqual(a: Cell, b: Cell): boolean {
   if (a === b) return true;
@@ -53,13 +48,14 @@ export function parseInsertValue(raw: string, numeric: boolean): Cell {
 }
 
 /** 筛选框里输入的值:数值列给真正的数(服务端那条路就不加引号,本地比较也按数比)。空串保持空串。 */
-export function coerceFilterValue(raw: string, numeric: boolean): Cell {
+export function coerceFilterValue(raw: string, numeric: boolean, interpretNull = true): Cell {
   const s = raw.trim();
   if (s === "") return "";
-  if (s.toUpperCase() === "NULL") return null;
-  if (numeric && Number.isFinite(Number(s))) {
+  if (interpretNull && s.toUpperCase() === "NULL") return null;
+  if (numeric) {
     const n = Number(s);
-    return s.replace(/[^0-9]/g, "").length > 15 ? s : n;
+    if (Number.isFinite(n) && (!Number.isInteger(n) || Number.isSafeInteger(n)) && compareCells(s, n) === 0) return n;
+    return s;
   }
   return raw;
 }
@@ -249,7 +245,7 @@ export type UndoEntry =
   | { kind: "cells"; items: UndoItem[] }
   | { kind: "col"; column: number; had: boolean; value: Cell; clearedCells: [string, Cell][] }
   | { kind: "addRow"; key: string }
-  | { kind: "removeInsert"; row: InsertRow }
+  | { kind: "removeInsert"; row: InsertRow; index: number }
   | { kind: "insertCell"; key: string; c: number; prev: Cell | undefined }
   | { kind: "markDelete"; indexes: number[] }
   | { kind: "unmarkDelete"; indexes: number[] };

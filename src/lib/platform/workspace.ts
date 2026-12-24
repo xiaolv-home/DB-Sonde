@@ -4,6 +4,8 @@ import { inTauri } from "../mockBackend";
 export const workspaceApi = {
   /** 链路画布单独开一个系统窗口(已开着就拉到前面,并通知切到指定画布) */
   openCanvasWindow: (focusId?: string) => invoke<void>("open_canvas_window", { focusId: focusId ?? null }),
+  saveHtmlCopy: (title: string, content: string) =>
+    inTauri ? invoke<string>("workspace_save_html", { title, content }) : Promise.resolve(undefined),
   loadCanvases: () => inTauri ? invoke<unknown>("load_canvases") : Promise.resolve(null),
   saveCanvases: (documents: unknown) => inTauri ? invoke<void>("save_canvases", { documents }) : Promise.resolve(),
   loadCanvasHistory: () => inTauri ? invoke<unknown>("load_canvas_history") : Promise.resolve(null),

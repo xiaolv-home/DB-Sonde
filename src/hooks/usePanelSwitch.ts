@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../lib/motion";
 import { useLayoutEffect, useRef, type RefObject } from "react";
 
 /** Soften a deliberate tab change without remounting the panel, its scroll
@@ -11,7 +12,7 @@ export function usePanelSwitch(view: string, viewport?: RefObject<HTMLDivElement
     if (last.current === view) return;
     last.current = view;
     const node = ref.current;
-    if (!node?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
+    if (!node?.animate || prefersReducedMotion() ||
         document.body.classList.contains("is-dragging") || !node.getClientRects().length) return;
 
     const fade = node.animate([{ opacity: .78 }, { opacity: 1 }], { duration: 120, easing: "ease-out" });

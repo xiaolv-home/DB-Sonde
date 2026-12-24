@@ -115,14 +115,14 @@ export const createWorkspaceSlice: WorkspaceSlice = (set, get) => ({
         let list = get().savedQueries;
         if (savedId && list.some((q) => q.id === savedId)) {
             list = list.map((q) => q.id === savedId
-                ? { ...q, name: finalName, sql: tab.sql, connId: tab.connId, database: tab.database, updatedAt: now }
+                ? { ...q, name: finalName, sql: tab.sql, connId: tab.connId, database: tab.database, readOnly: tab.readOnly, updatedAt: now }
                 : q);
         }
         else {
             savedId = nanoid(8);
             list = [
                 ...list,
-                { id: savedId, name: finalName, sql: tab.sql, connId: tab.connId, database: tab.database, updatedAt: now },
+                { id: savedId, name: finalName, sql: tab.sql, connId: tab.connId, database: tab.database, readOnly: tab.readOnly, updatedAt: now },
             ];
         }
         try {
@@ -148,7 +148,7 @@ export const createWorkspaceSlice: WorkspaceSlice = (set, get) => ({
             return;
         }
         const connId = q.connId || Object.keys(get().meta)[0] || get().connections[0]?.id || "";
-        const tabId = get().openQueryTab({ connId, database: q.database, sql: q.sql, title: q.name });
+        const tabId = get().openQueryTab({ connId, database: q.database, sql: q.sql, title: q.name, readOnly: q.readOnly });
         set((s) => ({
             tabs: s.tabs.map((t) => (t.id === tabId && t.kind === "query" ? { ...t, savedId: id } : t)),
         }));

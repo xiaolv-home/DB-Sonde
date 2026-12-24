@@ -3,7 +3,7 @@ import { Loader2, PlugZap } from "lucide-react";
 import { lazy, memo, Suspense, useEffect, useState } from "react";
 import { useI18n } from "../hooks/useI18n";
 import { useApp, type WorkspaceTab } from "../store/appStore";
-import GridWindowEnabled from "./GridWindowContext";
+import GridWindowEnabled, { GridTabVisible } from "./GridWindowContext";
 import DatabaseBrowser from "./DatabaseBrowser";
 import PanelErrorBoundary from "./PanelErrorBoundary";
 import PythonPanel from "./PythonPanel";
@@ -76,7 +76,9 @@ const WorkspacePane = memo(function WorkspacePane({ tab, active, keepGrid }: {
   return <div className="workspace-pane" style={{ display: active ? "flex" : "none" }}>
     <PanelErrorBoundary name={tab.title}>
       <GridWindowEnabled.Provider value={keepGrid}>
-        <WorkspaceContent tab={tab} active={needsActivity && active} />
+        <GridTabVisible.Provider value={active}>
+          <WorkspaceContent tab={tab} active={needsActivity && active} />
+        </GridTabVisible.Provider>
       </GridWindowEnabled.Provider>
     </PanelErrorBoundary>
   </div>;

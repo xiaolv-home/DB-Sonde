@@ -128,6 +128,32 @@ pub fn py_write_file(path: String, content: String) -> Result<(), String> {
     crate::persistence::write_atomic(&target, content.as_bytes()).map_err(|e| format!("写入失败:{e}"))
 }
 
+/// Publish the completed HTML under a new name. A check followed by a
+/// normal write would still overwrite another export racing for that name.
+#[tauri::command(async)]
+pub fn workspace_save_html(title: String, content: String) -> Result<String, String> {
+    let dir = ensure_workspace();
+    let mut base = crate::export::safe_base_name(&title);
+    while base.len() > 230 {
+        base.pop();
+    }
+    let tmp = dir.join(format!(".{}.tmp", uuid::Uuid::new_v4()));
+    crate::persistence::write_atomic(&tmp, content.as_bytes()).map_err(|e| e.to_string())?;
+    let result = (|| {
+        for n in 1..=10_000 {
+            let name = if n == 1 { format!("{base}.html") } else { format!("{base}-{n}.html") };
+            match std::fs::hard_link(&tmp, dir.join(&name)) {
+                Ok(()) => return Ok(name),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        Err("同名网页过多，请修改看板名称后重试".into())
+    })();
+    let _ = std::fs::remove_file(tmp);
+    result
+}
+
 /// Create a new .py file (auto-suffixed if the name is taken). Returns its path.
 // 写文件,放线程池里
 #[tauri::command(async)]
@@ -289,6 +315,19 @@ mod workspace_tests {
         assert_eq!(ok.name, "renamed-fixture.py");
         let _ = std::fs::remove_file(ws.join("renamed-fixture.py"));
     }
+    #[test]
+    fn html_copies_never_overwrite_and_are_readable() {
+        let _fixture = Fixture::new();
+        let dir = ensure_workspace();
+        let save = |text: &str| workspace_save_html("周报/门店".into(), text.into()).unwrap();
+        let first = save("v1");
+        let next = save("v2");
+        assert_eq!(first, "周报_门店.html");
+        assert_eq!(next, "周报_门店-2.html");
+        assert_eq!(std::fs::read_to_string(dir.join(first)).unwrap(), "v1");
+        assert_eq!(std::fs::read_to_string(dir.join(next)).unwrap(), "v2");
+    }
+
     #[test]
     fn new_file_rejects_paths_and_does_not_overwrite() {
         let _fixture = Fixture::new();

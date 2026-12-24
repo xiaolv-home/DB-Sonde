@@ -1,7 +1,9 @@
 import { catalogIdOf, metricCatalogs } from "./catalogModel";
 import { importCatalogFile, type ImportOutcome } from "./importCatalog";
 import { checkMetrics, type HealthReport } from "./metricHealth";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
+import { createPortal } from "react-dom";
+import { useConfirm } from "../../components/useConfirm";
 import CodeMirror from "@uiw/react-codemirror";
 import { sql } from "@codemirror/lang-sql";
 import { syntaxHighlighting } from "@codemirror/language";
@@ -35,7 +37,7 @@ const TYPES: { v: MetricType; label: string; hint: string }[] = [
   { v: "sql", label: "SQL", hint: "一段完整 SELECT(兜底)" },
 ];
 
-const splitList = (s: string) => s.split(/[,,、\s]+/).map((x) => x.trim()).filter(Boolean);
+const splitList = (s: string) => s.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean);
 
 function MetricEditor({ metric }: { metric: Metric }) {
   const connections = useApp((s) => s.connections);
@@ -47,20 +49,19 @@ function MetricEditor({ metric }: { metric: Metric }) {
   const [scope, setScope] = useState(defaultMetricScope);
   const set = (patch: Partial<Metric>) => setM((prev) => ({ ...prev, ...patch }));
 
-  // reset local state when a different metric is opened
-  const key = metric.id || "new";
-  const [seenKey, setSeenKey] = useState(key);
-  if (seenKey !== key) {
-    setSeenKey(key);
-    setM(metric);
-    setPreview(null);
-    setPrevDim("");
-  }
+  const { askConfirm, confirmDialog } = useConfirm();
+  // Preserve trailing separators while typing, parse only for the model.
+  const [dimensionText, setDimensionText] = useState(() => (metric.dimensions ?? []).join(", "));
+  const [aliasText, setAliasText] = useState(() => (metric.aliases ?? []).join(", "));
 
   const connected = !!meta[m.connId];
   const extensions = useMemo(() => [sql(), editorTheme, syntaxHighlighting(highlight)], []);
   const lookup = (id: string) => allMetrics.find((x) => x.id === id);
   const compiled = compileMetric(m, { dimension: prevDim || undefined, limit: 50, scope, dialect: connections.find(c => c.id === m.connId)?.kind }, lookup);
+  const session = meta[m.connId];
+  useLayoutEffect(() => {
+    setPreview(null);
+  }, [session, m.connId, m.database, compiled.sql, compiled.error, prevDim, scope]);
   const typeValid =
     m.type === "template" ? !!m.queryPlan : m.type === "sql"
       ? !!m.sql?.trim()
@@ -78,19 +79,37 @@ function MetricEditor({ metric }: { metric: Metric }) {
     if (!m.connId) return setPreview({ loading: false, error: "先选一个连接" });
     if (!connected) return setPreview({ loading: false, error: "该连接还没连上,先在左侧连接它再试运行" });
     if (compiled.error) return setPreview({ loading: false, error: compiled.error });
-    setPreview({ loading: true });
+    const pending = { loading: true };
+    setPreview(pending);
     try {
       const result = await api.runReadOnlyQuery(m.connId, m.database || undefined, compiled.sql, 50, []);
-      setPreview({ loading: false, result });
+      setPreview(current => current === pending ? { loading: false, result } : current);
     } catch (e) {
-      setPreview({ loading: false, error: String(e) });
+      setPreview(current => current === pending ? { loading: false, error: String(e) } : current);
     }
   };
 
   const save = () => {
     if (!canSave) return;
-    useMetrics.getState().save(m);
+    try {
+      useMetrics.getState().save(m);
+    } catch (error) {
+      useApp.getState().showToast({ kind: "error", text: String(error) });
+      return;
+    }
     useApp.getState().showToast({ kind: "success", text: `指标「${m.name}」已保存` });
+  };
+
+  const remove = async () => {
+    const references = allMetrics.filter(item => item.type === "derived" &&
+      (item.numeratorMetricId === m.id || item.denominatorMetricId === m.id));
+    const warning = references.length ? "以下衍生指标会失去引用：" + references.map(item => item.name).join("、") + "。" : "";
+    if (!await askConfirm("删除指标「" + metric.name + "」？" + warning + "此操作无法撤销。", "删除指标", "删除")) return;
+    try {
+      useMetrics.getState().remove(m.id);
+    } catch (error) {
+      useApp.getState().showToast({ kind: "error", text: String(error) });
+    }
   };
 
   const useInQuery = () => {
@@ -117,6 +136,7 @@ function MetricEditor({ metric }: { metric: Metric }) {
 
   return (
     <div className="mc-editor">
+      {confirmDialog && createPortal(confirmDialog, document.body)}
       <div className="mc-form">
         <div className="mc-row2">
           {inp("指标名称", m.name, (v) => set({ name: v }), "如 销售额")}
@@ -219,13 +239,21 @@ function MetricEditor({ metric }: { metric: Metric }) {
 
         {m.type !== "sql" && m.type !== "derived" && (
           <div className="mc-row2">
-            {inp("维度(逗号分隔,可下钻/分组)", (m.dimensions ?? []).join(", "), (v) => set({ dimensions: splitList(v) }), "city, outlet_name, stat_date", true)}
+            {inp("维度(逗号分隔,可下钻/分组)", dimensionText, (v) => {
+              setDimensionText(v);
+              const dimensions = splitList(v);
+              if (!dimensions.includes(prevDim)) setPrevDim("");
+              set({ dimensions });
+            }, "city, outlet_name, stat_date", true)}
             {inp("时间字段", m.timeField ?? "", (v) => set({ timeField: v }), "stat_date", true)}
           </div>
         )}
         <div className="mc-row2">
           {inp("标识 key", m.key, (v) => set({ key: v }), "gmv", true)}
-          {inp("别名(AI 匹配用,逗号分隔)", (m.aliases ?? []).join(", "), (v) => set({ aliases: splitList(v) }), "销售额、GMV、流水")}
+          {inp("别名(AI 匹配用,逗号分隔)", aliasText, (v) => {
+            setAliasText(v);
+            set({ aliases: splitList(v) });
+          }, "销售额、GMV、流水")}
         </div>
         <label className="mc-field">
           <span>跨分组怎么合并<small>不填就按聚合表达式自动判断</small></span>
@@ -250,7 +278,7 @@ function MetricEditor({ metric }: { metric: Metric }) {
 
       <div className="mc-actions">
         <button className="btn primary" onClick={save} disabled={!canSave}><Save size={14} /> 保存</button>
-        <button className="btn" onClick={run} disabled={!!compiled.error && m.type !== "sql"}>
+        <button className="btn" onClick={run} disabled={preview?.loading || (!!compiled.error && m.type !== "sql")}>
           {preview?.loading ? <Loader2 size={14} className="spin" /> : <Play size={14} />} 试运行
         </button>
         {dimOptions.length > 0 && (
@@ -263,7 +291,7 @@ function MetricEditor({ metric }: { metric: Metric }) {
         <button className="btn" onClick={() => navigator.clipboard?.writeText(compiled.sql)} title="复制编译出的 SQL"><Copy size={14} /> 复制 SQL</button>
         <button className="btn" onClick={askAi}><Sparkles size={14} /> 问 AI</button>
         <div className="toolbar-spacer" />
-        {m.id && <button className="btn danger" onClick={() => useMetrics.getState().remove(m.id)}><Trash2 size={14} /> 删除</button>}
+        {m.id && <button className="btn danger" onClick={() => void remove()}><Trash2 size={14} /> 删除</button>}
       </div>
 
       {compiled.sql && !compiled.error && (
@@ -343,12 +371,13 @@ async function runImport(mode: "keep" | "replace") {
  */
 function MetricHealthButton({ metrics }: { metrics: Metric[] }) {
   const [busy, setBusy] = useState(false);
-  const [report, setReport] = useState<HealthReport | null>(null);
+  const [completed, setReport] = useState<{ source: Metric[]; report: HealthReport } | null>(null);
+  const report = completed?.source === metrics ? completed.report : null;
 
   const run = async () => {
     setBusy(true);
     try {
-      setReport(await checkMetrics(metrics));
+      setReport({ source: metrics, report: await checkMetrics(metrics) });
     } catch (e) {
       useApp.getState().showToast({ kind: "error", text: `体检失败:${String(e)}` });
     } finally {
@@ -398,7 +427,7 @@ export default function MetricsCenter() {
   const [selectedCatalogId, setSelectedCatalogId] = useState("");
   const catalogs = metricCatalogs(metrics);
   const catalogId = catalogs.some(catalog => catalog.id === selectedCatalogId) ? selectedCatalogId : catalogs[0]?.id ?? "";
-  const catalogMetrics = metrics.filter(metric => catalogIdOf(metric) === catalogId);
+  const catalogMetrics = useMemo(() => metrics.filter(metric => catalogIdOf(metric) === catalogId), [metrics, catalogId]);
   const boundConnections = new Set(catalogMetrics.map(metric => metric.connId));
   const boundConnection = boundConnections.size === 1 ? catalogMetrics[0]?.connId ?? "" : "";
   if (!open) return null;
@@ -430,7 +459,7 @@ export default function MetricsCenter() {
           {/* 底表换了要重挂口径时,得能用新定义顶掉同 id 的旧指标 —— 否则只能一个个删了再导 */}
           <button className="btn sm mc-new" title="同标识的指标用新定义覆盖,常用于底表变更后重挂口径" onClick={()=>void runImport("replace")}>导入并覆盖同名指标</button>
           {/* 底表被删、列改名这类事,指标定义本身语法照样正确,只有真去库里问一次才知道 */}
-          <MetricHealthButton metrics={catalogMetrics} />
+          <MetricHealthButton key={catalogId} metrics={catalogMetrics} />
             <div className="mc-list">
               {metrics.length === 0 && <div className="mc-empty">还没有指标。点上面「新建指标」定义第一个口径。</div>}
               {[...groups.entries()].map(([cat, list]) => (
@@ -453,7 +482,7 @@ export default function MetricsCenter() {
           </aside>
           <main className="mc-main">
             {editing ? (
-              <MetricEditor metric={editing} />
+              <MetricEditor key={editing.id} metric={editing} />
             ) : (
               <div className="mc-hint">
                 <Gauge size={30} />

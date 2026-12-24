@@ -11,7 +11,7 @@ export const editorTheme = EditorView.theme({
   ".cm-content": {
     caretColor: "var(--accent)",
     padding: "var(--code-vertical-padding, 13px) 0",
-    lineHeight: "1.65",
+    lineHeight: "var(--code-line-height, 1.65)",
   },
   ".cm-line": { padding: "0 var(--code-line-padding, 12px)" },
   ".cm-cursor, .cm-dropCursor": {

@@ -149,6 +149,9 @@ const XML_INVALID_CTRL = new RegExp("[\\u0000-\\u0008\\u000B\\u000C\\u000E-\\u00
 
 function escapeXml(value: string): string {
   return value
+    // Excel treats a literal _xHHHH_ as an escape sequence. Encode just the
+    // leading underscore first, then encode controls that XML would discard.
+    .replace(/_x(?=[0-9A-Fa-f]{4}_)/g, "_x005F_x")
     .replace(/[&<>"']/g, (ch) => {
       switch (ch) {
         case "&":
@@ -163,7 +166,8 @@ function escapeXml(value: string): string {
           return "&apos;";
       }
     })
-    .replace(XML_INVALID_CTRL, "");
+    .replace(XML_INVALID_CTRL, ch => "_x" + ch.charCodeAt(0).toString(16).padStart(4, "0") + "_")
+    .replace(/\r/g, "_x000D_");
 }
 
 export function excelColName(index: number): string {
@@ -212,7 +216,7 @@ function classifyXlsxCell(
   if (numericColumn && /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(text)) {
     const sigDigits = text.replace(/^-?0*\.?0*/, "").replace(".", "").length;
     const parsed = Number(text);
-    if (sigDigits <= 15 && Number.isFinite(parsed)) {
+    if (sigDigits <= 15 && Number.isFinite(parsed) && (parsed !== 0 || !/[1-9]/.test(text))) {
       return { kind: "num", num: parsed };
     }
   }
@@ -477,16 +481,20 @@ function decodeXmlText(raw: string): string {
     });
 }
 
+/** Rich strings can include phonetic annotations, which are not part of the value. */
+function readStringRuns(xml: string): string {
+  const body = xml.replace(/<(?:\w+:)?rPh\b[^>]*?(?:\/>|>[\s\S]*?<\/(?:\w+:)?rPh>)/g, "");
+  const parts: string[] = [];
+  for (const match of body.matchAll(/<(?:\w+:)?t\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?t>)/g)) {
+    if (match[1]) parts.push(decodeXmlText(match[1]));
+  }
+  return parts.join("");
+}
+
 function parseSharedStrings(xml: string): string[] {
   const out: string[] = [];
-  for (const siMatch of xml.matchAll(/<(?:\w+:)?si\b[^>]*>([\s\S]*?)<\/(?:\w+:)?si>/g)) {
-    // Strip phonetic ruby runs <rPh>...</rPh> before collecting <t> text nodes.
-    const body = siMatch[1].replace(/<(?:\w+:)?rPh\b[^>]*>[\s\S]*?<\/(?:\w+:)?rPh>/g, "");
-    const parts: string[] = [];
-    for (const tMatch of body.matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t>/g)) {
-      parts.push(decodeXmlText(tMatch[1]));
-    }
-    out.push(parts.join(""));
+  for (const match of xml.matchAll(/<(?:\w+:)?si\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?si>)/g)) {
+    out.push(readStringRuns(match[1] ?? ""));
   }
   return out;
 }
@@ -508,7 +516,7 @@ function parseDateStyleFlags(stylesXml: string): boolean[] {
   }
   const cellXfsSection = /<(?:\w+:)?cellXfs\b[^>]*>([\s\S]*?)<\/(?:\w+:)?cellXfs>/.exec(stylesXml)?.[1] ?? "";
   const flags: boolean[] = [];
-  for (const xfMatch of cellXfsSection.matchAll(/<(?:\w+:)?xf\b([^>]*)(?:\/>|>[\s\S]*?<\/(?:\w+:)?xf>)/g)) {
+  for (const xfMatch of cellXfsSection.matchAll(/<(?:\w+:)?xf\b([^>]*?)(?:\/>|>[\s\S]*?<\/(?:\w+:)?xf>)/g)) {
     const id = Number(/\bnumFmtId="(\d+)"/.exec(xfMatch[1])?.[1] ?? "0");
     const builtinDate = (id >= 14 && id <= 22) || (id >= 27 && id <= 36) || (id >= 45 && id <= 47);
     flags.push(builtinDate || customDateIds.has(id));
@@ -530,39 +538,42 @@ function formatExcelSerialDate(serial: number): string {
   return `${datePart} ${p2(dt.getUTCHours())}:${p2(dt.getUTCMinutes())}:${p2(dt.getUTCSeconds())}`;
 }
 
-function parseWorksheetRows(xml: string, sharedStrings: string[], dateStyles: boolean[]): string[][] {
+function parseWorksheetRows(xml: string, sharedStrings: string[], dateStyles: boolean[], dateOffset: number): string[][] {
   const rawRows: string[][] = [];
   let maxCols = 0;
-  for (const rowMatch of xml.matchAll(/<(?:\w+:)?row\b[^>]*>([\s\S]*?)<\/(?:\w+:)?row>/g)) {
+  for (const rowMatch of xml.matchAll(/<(?:\w+:)?row\b[^>]*?(?:\/>|>([\s\S]*?)<\/(?:\w+:)?row>)/g)) {
+    if (!rowMatch[1]) continue;
     const cells: string[] = [];
     let nextCol = 0;
-    for (const cMatch of rowMatch[1].matchAll(/<(?:\w+:)?c\b([^>]*)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
+    for (const cMatch of rowMatch[1].matchAll(/<(?:\w+:)?c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/(?:\w+:)?c>)/g)) {
       const attrs = cMatch[1];
       const inner = cMatch[2] ?? "";
       const refMatch = /\br="([A-Za-z]+)\d+"/.exec(attrs);
       const colIdx = refMatch ? parseExcelColIndex(refMatch[1]) : nextCol;
+      if (colIdx < 0 || colIdx >= XLSX_MAX_COLS) throw new Error("工作表包含超出 Excel 范围的列");
       nextCol = colIdx + 1;
       const cellType = /\bt="([^"]*)"/.exec(attrs)?.[1] ?? "";
       const styleIdx = Number(/\bs="(\d+)"/.exec(attrs)?.[1] ?? "-1");
       let value = "";
       if (cellType === "inlineStr") {
-        const parts: string[] = [];
-        for (const tMatch of inner.matchAll(/<(?:\w+:)?t\b[^>]*>([\s\S]*?)<\/(?:\w+:)?t>/g)) {
-          parts.push(decodeXmlText(tMatch[1]));
-        }
-        value = parts.join("");
+        value = readStringRuns(inner);
       } else {
         const rawVal = /<(?:\w+:)?v\b[^>]*>([\s\S]*?)<\/(?:\w+:)?v>/.exec(inner)?.[1] ?? "";
-        if (cellType === "s") {
-          value = sharedStrings[Number(rawVal)] ?? "";
+        if (rawVal === "") {
+          value = "";
+        } else if (cellType === "s") {
+          if (!/^\d+$/.test(rawVal) || Number(rawVal) >= sharedStrings.length) {
+            throw new Error("Excel 文本索引无效，请重新保存工作簿后重试");
+          }
+          value = sharedStrings[Number(rawVal)];
         } else if (cellType === "b") {
           value = rawVal === "1" || rawVal.toLowerCase() === "true" ? "true" : "false";
         } else if (cellType === "str" || cellType === "e") {
           value = decodeXmlText(rawVal);
-        } else if (rawVal !== "") {
+        } else {
           const num = Number(rawVal);
           if (styleIdx >= 0 && dateStyles[styleIdx] && Number.isFinite(num)) {
-            value = formatExcelSerialDate(num);
+            value = formatExcelSerialDate(num + dateOffset);
           } else {
             value = decodeXmlText(rawVal);
           }
@@ -610,6 +621,8 @@ export async function parseXlsxWorkbook(input: ArrayBuffer | Uint8Array): Promis
   }
 
   const wbXml = getXml("xl/workbook.xml");
+  // Both Excel date systems occur in workbooks created on macOS.
+  const dateOffset = /<(?:\w+:)?workbookPr\b[^>]*\bdate1904=["'](?:1|true)["']/i.test(wbXml) ? 1462 : 0;
   const sheets: ParsedXlsxSheet[] = [];
   for (const m of wbXml.matchAll(/<(?:\w+:)?sheet\b([^>]*)\/?>/g)) {
     const name = decodeXmlText(/\bname="([^"]*)"/.exec(m[1])?.[1] ?? "Sheet");
@@ -617,13 +630,13 @@ export async function parseXlsxWorkbook(input: ArrayBuffer | Uint8Array): Promis
     const targetPath = relTargets.get(rId) ?? `xl/worksheets/sheet${sheets.length + 1}.xml`;
     const sheetXml = getXml(targetPath);
     if (!sheetXml) continue;
-    sheets.push({ name, rows: parseWorksheetRows(sheetXml, sharedStrings, dateStyles) });
+    sheets.push({ name, rows: parseWorksheetRows(sheetXml, sharedStrings, dateStyles, dateOffset) });
   }
 
   if (sheets.length === 0 && files.has("xl/worksheets/sheet1.xml")) {
     sheets.push({
       name: "Sheet1",
-      rows: parseWorksheetRows(getXml("xl/worksheets/sheet1.xml"), sharedStrings, dateStyles),
+      rows: parseWorksheetRows(getXml("xl/worksheets/sheet1.xml"), sharedStrings, dateStyles, dateOffset),
     });
   }
   return sheets;

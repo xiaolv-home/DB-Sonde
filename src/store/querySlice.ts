@@ -1,3 +1,4 @@
+import { usePreferences } from "./preferences";
 import { executeQueryScript } from "../lib/queryExecution";
 import { translate } from "../i18n";
 import { api } from "../lib/api";
@@ -94,6 +95,9 @@ export const createQuerySlice: QuerySlice = (set, get) => {
           }
           : t),
       }));
+      // A script keeps one row limit. Privacy may tighten while it runs, never loosen.
+      const { queryLimit, history } = usePreferences.getState();
+      const maxRows = Math.min(queryLimit, EDITOR_MAX_ROWS);
       const owner = {};
       runs.set(tabId, owner);
       const isCurrent = () => runs.get(tabId) === owner && get().tabs.some(t => t.id === tabId && t.kind === "query");
@@ -105,18 +109,18 @@ export const createQuerySlice: QuerySlice = (set, get) => {
             try {
               let res: QueryResult;
               if (tab.readOnly) {
-                res = await api.runReadOnlyQuery(tab.connId, tab.database, sql, 10_000);
+                res = await api.runReadOnlyQuery(tab.connId, tab.database, sql, Math.min(maxRows, 10_000));
               } else {
                 // 只许字母数字和 -:后端拿它拼进注释标记,停止时按标记找到这条语句
                 const runId = crypto.randomUUID();
                 activeStatement.set(tabId, { connId: tab.connId, database: tab.database, runId });
-                res = await api.runQuery(tab.connId, tab.database, sql, EDITOR_MAX_ROWS, runId)
+                res = await api.runQuery(tab.connId, tab.database, sql, maxRows, runId)
                   .finally(() => { if (activeStatement.get(tabId)?.runId === runId) activeStatement.delete(tabId); });
               }
               if (!tab.readOnly && /^(?:CREATE|ALTER|DROP|RENAME)\b/i.test(stripLeadingComments(sql))) {
                 refreshMetadata = true;
               }
-              void recordQueryHistory({
+              if (history !== "off" && usePreferences.getState().history !== "off") void recordQueryHistory({
                 sql,
                 connId: tab.connId,
                 connName: tab.connName,
@@ -128,7 +132,7 @@ export const createQuerySlice: QuerySlice = (set, get) => {
               }, historyWarning);
               return res;
             } catch (err) {
-              void recordQueryHistory({
+              if (history === "all" && usePreferences.getState().history === "all") void recordQueryHistory({
                 sql,
                 connId: tab.connId,
                 connName: tab.connName,
@@ -183,6 +187,10 @@ export const createQuerySlice: QuerySlice = (set, get) => {
     async explainTab(tabId) {
       const tab = get().tabs.find((t) => t.id === tabId);
       if (!tab || tab.kind !== "query" || tab.running || tab.explaining || tab.savingEdits) return;
+      if (get().dirtyTabs[tabId]) {
+        get().showToast({ kind: "warn", text: translate(get().language, "query.saveEditsBeforeSwitch") });
+        return;
+      }
       const meta = get().meta[tab.connId];
       if (!meta) {
         get().showToast({ kind: "error", text: translate(get().language, "query.notConnected") });
@@ -199,7 +207,7 @@ export const createQuerySlice: QuerySlice = (set, get) => {
       set((s) => ({
         tabs: s.tabs.map((t) =>
           t.id === tabId && t.kind === "query"
-            ? { ...t, explaining: true, explainError: undefined, view: "explain" }
+            ? { ...t, explaining: true, explainPlan: undefined, explainError: undefined, view: "explain" }
             : t,
         ),
       }));
@@ -255,18 +263,29 @@ export const createQuerySlice: QuerySlice = (set, get) => {
           const index = t.runProgress?.currentIndex ?? t.activeExecutionIndex;
           const stoppedLabel = translate(s.language, "query.stopped");
           const executions = t.executions.map((e, i) => i === index && !e.result && !e.error ? { ...e, error: stoppedLabel } : e);
-          return { ...t, running: false, executions, activeExecutionIndex: index, result: executions[index]?.result, error: executions[index]?.error,
+          const selected = t.followExecution === false ? t.activeExecutionIndex : index;
+          return { ...t, running: false, executions, activeExecutionIndex: selected, result: executions[selected]?.result, error: executions[selected]?.error,
             runProgress: t.runProgress ? { ...t.runProgress, finishedAt: Date.now() } : undefined };
         }),
       }));
-      if (!statement || get().meta[tab.connId] !== tab.resultConnection) return;
+      const stopped = get().tabs.find(t => t.id === tabId);
+      if (!statement || get().meta[tab.connId] !== tab.resultConnection) {
+        get().showToast({ kind: "warn", text: translate(get().language, "query.cancelledLocalOnly") });
+        return;
+      }
+      // A cancellation response can arrive after the user has started another script.
+      const stillStopped = () => {
+        const current = get().tabs.find(t => t.id === tabId);
+        return current?.kind === "query" && stopped?.kind === "query" && current.runProgress === stopped.runProgress;
+      };
       try {
         const cancelled = await api.cancelQuery(statement.connId, statement.database, statement.runId);
+        if (!stillStopped()) return;
         get().showToast(cancelled
           ? { kind: "success", text: translate(get().language, "query.cancelledServer") }
           : { kind: "warn", text: translate(get().language, "query.cancelledLocalOnly") });
       } catch (error) {
-        get().showToast({ kind: "warn", text: translate(get().language, "query.cancelFailed", { error: String(error) }) });
+        if (stillStopped()) get().showToast({ kind: "warn", text: translate(get().language, "query.cancelFailed", { error: String(error) }) });
       }
     },
     selectExecution(tabId, index) {

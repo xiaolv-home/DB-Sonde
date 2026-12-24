@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../lib/motion";
 import { useLayoutEffect, useRef } from "react";
 
 /** Animate only an explicit fold/unfold. Normal resizing, initial layout and
@@ -21,7 +22,7 @@ export function usePaneCollapse(collapsed: boolean, height: number) {
     active.current = null;
     delete node.dataset.folding;
     if (!changed || !node.animate || document.body.classList.contains("is-dragging") ||
-        window.matchMedia("(prefers-reduced-motion: reduce)").matches || !node.offsetHeight) return;
+        prefersReducedMotion() || !node.offsetHeight) return;
 
     const folded = bar.current.offsetHeight + node.offsetHeight - node.clientHeight;
     const from = current ?? (collapsed ? height : folded);

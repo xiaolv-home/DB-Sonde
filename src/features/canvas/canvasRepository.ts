@@ -1,7 +1,7 @@
 import { api } from "../../lib/api";
 import { inTauri } from "../../lib/mockBackend";
 import { isRecord, storedRepository } from "../../lib/storedRepository";
-import { writeStoredJson } from "../../lib/jsonStorage";
+import { assertStorageReadable, writeStoredJson } from "../../lib/jsonStorage";
 import { isCanvasEdge, isCanvasList, isCanvasNode, type CanvasDoc, type CanvasEdge, type CanvasNode } from "./canvasModel";
 
 /** 浏览器预览 / 单测下的本地存储兜底;桌面端主存储位于应用配置目录 lineage-canvases.json(不受 5MB localStorage 限制)。 */
@@ -27,57 +27,50 @@ export const canvasHistoryRepository = storedRepository<CanvasHistory>(
   "sonde.lineageCanvases.history.v1", () => ({}), isHistory,
 );
 
-/** 从桌面端原子 JSON 文件读取画布列表;首次升级若文件不存在但 localStorage 有旧画布,自动无损迁移到文件存储。 */
-export async function loadCanvasesAsync(): Promise<CanvasDoc[]> {
-  if (!inTauri) return canvasRepository.load();
-  try {
+// Only a missing file permits migration. An unreadable file must never become an empty library.
+export async function loadCanvasesAsync(migrate = true): Promise<CanvasDoc[]> {
+  if (inTauri) {
     const raw = await api.loadCanvases();
-    if (raw !== null && raw !== undefined) {
-      return isCanvasList(raw) ? raw : [];
+    if (raw != null) {
+      if (!isCanvasList(raw)) throw new Error("画布文件格式异常，已保留原文件");
+      return raw;
     }
-    const legacy = canvasRepository.load();
-    if (legacy.length > 0) {
-      await api.saveCanvases(legacy);
-      try { localStorage.removeItem("sonde.lineageCanvases.v1"); } catch { /* ignore */ }
-    }
-    return legacy;
-  } catch {
-    return canvasRepository.load();
   }
+  const legacy = canvasRepository.load();
+  assertStorageReadable("sonde.lineageCanvases.v1");
+  if (inTauri && migrate && legacy.length) {
+    await api.saveCanvases(legacy);
+    try { localStorage.removeItem("sonde.lineageCanvases.v1"); } catch { /* keep fallback */ }
+  }
+  return legacy;
 }
 
 export async function saveCanvasesAsync(docs: CanvasDoc[]): Promise<void> {
-  if (!inTauri) {
-    canvasRepository.save(docs);
-    return;
-  }
-  await api.saveCanvases(docs);
+  if (!isCanvasList(docs)) throw new Error("画布格式无效，未保存");
+  if (inTauri) await api.saveCanvases(docs);
+  else canvasRepository.save(docs);
 }
 
 export async function loadCanvasHistoryAsync(): Promise<CanvasHistory> {
-  if (!inTauri) return canvasHistoryRepository.load();
-  try {
+  if (inTauri) {
     const raw = await api.loadCanvasHistory();
-    if (raw !== null && raw !== undefined) {
-      return isHistory(raw) ? raw : {};
+    if (raw != null) {
+      if (!isHistory(raw)) throw new Error("画布历史格式异常，已保留原文件");
+      return raw;
     }
-    const legacy = canvasHistoryRepository.load();
-    if (Object.keys(legacy).length > 0) {
-      await api.saveCanvasHistory(legacy);
-      try { localStorage.removeItem("sonde.lineageCanvases.history.v1"); } catch { /* ignore */ }
-    }
-    return legacy;
-  } catch {
-    return canvasHistoryRepository.load();
   }
+  const legacy = canvasHistoryRepository.load();
+  assertStorageReadable("sonde.lineageCanvases.history.v1");
+  if (inTauri && Object.keys(legacy).length) {
+    await api.saveCanvasHistory(legacy);
+    try { localStorage.removeItem("sonde.lineageCanvases.history.v1"); } catch { /* keep fallback */ }
+  }
+  return legacy;
 }
 
 export async function saveCanvasHistoryAsync(history: CanvasHistory): Promise<void> {
-  if (!inTauri) {
-    canvasHistoryRepository.save(history);
-    return;
-  }
-  await api.saveCanvasHistory(history);
+  if (inTauri) await api.saveCanvasHistory(history);
+  else canvasHistoryRepository.save(history);
 }
 
 const sameContent = (a: CanvasVersion, nodes: CanvasNode[], edges: CanvasEdge[]) =>
@@ -97,9 +90,10 @@ export function pushVersion(history: CanvasHistory, docId: string, nodes: Canvas
 }
 
 /** 存不进去的时候原样另存一份(不校验),人能找回来,不会因为一个字段不对就整份丢掉。 */
-export function saveDraft(doc: CanvasDoc): void {
+export function saveDraft(doc: CanvasDoc): boolean {
   try { writeStoredJson("sonde.lineageCanvases.draft.v1", { at: Date.now(), doc }); }
-  catch { /* 草稿也写不进去就只能靠界面上的提示了 */ }
+  catch { return false; }
+  return true;
 }
 
 /* 桌面端优先走 Tauri 原生窗口注入(__SONDE_CANVAS_FOCUS__)与 canvas://focus 事件;

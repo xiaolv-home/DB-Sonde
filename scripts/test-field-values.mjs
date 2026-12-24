@@ -31,6 +31,7 @@ try {
     stdin: {
       contents: `
         export { dimensionValues, datasetDimensionValues } from './src/features/dashboard/dataService';
+        export { fieldOptions, immediateChoices, dashboardChoices, createFieldOptions, createPreloadQueue } from './src/features/dashboard/fieldOptions';
         export { clearQueryCache } from './src/features/dashboard/query';
       `,
       resolveDir: resolve('.'), loader: 'ts',
@@ -48,6 +49,13 @@ try {
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };
   globalThis.__apiCalls = [];
   const { dimensionValues, datasetDimensionValues, clearQueryCache } = createRequire(import.meta.url)(outfile);
+  const { immediateChoices, dashboardChoices } = createRequire(import.meta.url)(outfile);
+  const widget = { options: {}, bindings: { conditions: [{ field: 'region', op: 'in', values: ['北京', '天津'] }] } };
+  assert.deepEqual(immediateChoices(widget, 'region'), ['北京', '天津']);
+  assert.deepEqual(immediateChoices(widget, 'store', { columns: [{ name: 'store' }], rows: [['店10'], ['店2'], ['店2'], [null]] }), ['店2', '店10']);
+  const cards = ['a','b','hide'].map(id => ({ ...widget, id, datasetId:id==='b' ? 'other' : 'same', visible:id!=='hide' }));
+  const runtime = Object.fromEntries(cards.map(w => [w.id, { result:{ columns:[{name:'store'}], rows:[[w.id]] } }]));
+  assert.deepEqual(dashboardChoices(cards, runtime, 'same', 'store'), ['a'], '同数据集的可见选项可先用，不能混入其他来源');
   const calls = globalThis.__apiCalls;
   const t = (key) => key;
 
@@ -107,7 +115,65 @@ try {
   assert.equal(capped.truncated, true, '取满上限要说出来,不能装作就这些');
   assert.equal(capped.values.length, 3, '截断了也照样去重');
 
-  console.log('field values: 14 assertions passed');
+  const { fieldOptions, createFieldOptions, createPreloadQueue } = createRequire(import.meta.url)(outfile);
+  const cache = fieldOptions.current()(dataset, 'mysql');
+  assert.equal(fieldOptions.current()(dataset, 'mysql'), cache);
+  assert.notEqual(fieldOptions.current()({ ...dataset }, 'mysql'), cache);
+  const choices = values => ({ values, truncated: false });
+  let resolveSlow;
+  let reads = 0;
+  const fetch = () => { reads++; return new Promise(resolve => { resolveSlow = resolve; }); };
+  const pending = cache.load('store', fetch);
+  assert.equal(cache.snapshot().get('store').loading, true);
+  assert.equal(cache.load('store', fetch), pending);
+  await Promise.resolve();
+  assert.equal(reads, 1);
+  clearQueryCache();
+  const refreshed = fieldOptions.current()(dataset, 'mysql');
+  assert.notEqual(refreshed, cache);
+  await refreshed.load('store', async () => choices(['new']));
+  resolveSlow(choices(['old']));
+  await pending;
+  assert.deepEqual(refreshed.snapshot().get('store').values, ['new'], '刷新之前的慢查询不可回填');
+
+  let clock = 0;
+  const list = createFieldOptions(() => clock);
+  const sample = async () => { reads++; return choices(['A']); };
+  await list.load('district', sample);
+  await Promise.all(Array.from({ length: 20 }, () => list.load('district', sample)));
+  assert.equal(reads, 2, '预热后的 20 次打开无需发起新读取');
+  clock += 300_001;
+  const renewing = list.load('district', sample);
+  assert.deepEqual(list.snapshot().get('district').values, ['A'], '更新时选项不能消失');
+  await renewing;
+  assert.equal(reads, 3);
+  await list.load('blank', async () => choices([]));
+  await list.load('blank', sample);
+  assert.equal(reads, 3, '空数据也应复用');
+  await list.load('retry', async () => { throw Error('offline'); });
+  assert.equal(list.snapshot().get('retry').failed, true);
+  await list.load('retry', sample);
+  assert.deepEqual(list.snapshot().get('retry').values, ['A']);
+
+  const order = [];
+  const enqueue = createPreloadQueue();
+  const firstJob = new Promise(resolve => { resolveSlow = resolve; });
+  enqueue(async () => { order.push(1); await firstJob; });
+  const cancel = enqueue(async () => { order.push(2); });
+  const lastJob = new Promise(resolve => enqueue(async () => { order.push(3); resolve(); }));
+  cancel();
+  assert.deepEqual(order, [1]);
+  resolveSlow();
+  await lastJob;
+  assert.deepEqual(order, [1, 3], '离开视野取消尚未发出的预加载');
+
+  const detach = enqueue(() => new Promise(() => {}));
+  const resumed = new Promise(resolve => enqueue(async () => { order.push(4); resolve(); }));
+  detach();
+  await resumed;
+  assert.equal(order.at(-1), 4, '切换数据源不能等待旧预加载');
+
+  console.log('field values, warm reads, invalidation and request queue passed');
 } finally {
   rmSync(dir, { recursive: true, force: true });
 }

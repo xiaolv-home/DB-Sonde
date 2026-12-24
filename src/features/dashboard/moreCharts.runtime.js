@@ -50,8 +50,8 @@
     var t = input.theme;
     return {
       type: "value", scale: true, name: name, nameLocation: "middle", nameGap: 30,
-      nameTextStyle: { color: t.muted, fontSize: 10 },
-      axisLabel: { color: t.muted, fontSize: 10, hideOverlap: true },
+      nameTextStyle: { color: t.muted, fontSize: 10 + (input.fontDelta || 0) },
+      axisLabel: { color: t.muted, fontSize: 10 + (input.fontDelta || 0), hideOverlap: true },
       splitNumber: 4,
       axisLine: { show: false }, axisTick: { show: false },
       splitLine: { lineStyle: { color: t.border, type: "dashed", opacity: 0.6 } },
@@ -82,8 +82,8 @@
       return {
         type: "scatter", name: g.name || m[1].name, data: built[i], symbolSize: size,
         itemStyle: { color: alpha(c, 0.72), borderColor: c, borderWidth: 1 },
-        emphasis: { focus: "series", label: { show: true, formatter: "{b}", position: "top", color: t.text, fontSize: 11 } },
-        label: { show: so.showNames === true, formatter: "{b}", position: "right", color: t.muted, fontSize: 10 },
+        emphasis: { focus: "series", label: { show: true, formatter: "{b}", position: "top", color: t.text, fontSize: 11 + (input.fontDelta || 0) } },
+        label: { show: so.showNames === true, formatter: "{b}", position: "right", color: t.muted, fontSize: 10 + (input.fontDelta || 0) },
       };
     });
     /* 四象限:各画一条平均线,右上 = 两项都高于平均。 */
@@ -92,15 +92,16 @@
       series[0].markLine = {
         silent: true, symbol: "none",
         lineStyle: { color: t.muted, type: "dashed", width: 1 },
-        label: { color: t.muted, fontSize: 10, formatter: "平均" },
+        label: { color: t.muted, fontSize: 10 + (input.fontDelta || 0), formatter: "平均" },
         data: [{ xAxis: avg(allX) }, { yAxis: avg(allY) }],
       };
     }
     return Object.assign(anim(input), {
       color: input.palette,
-      legend: groups.length > 1 && input.opts.showLegend !== false ? { top: 0, right: 8, textStyle: { color: t.muted }, itemWidth: 10, itemHeight: 10 } : undefined,
+      legend: groups.length > 1 && input.opts.showLegend !== false ? { top: 0, right: 8, textStyle: { color: t.muted, fontSize: 12 + (input.fontDelta || 0) }, itemWidth: 10, itemHeight: 10 } : undefined,
       grid: { left: 16, right: 20, top: groups.length > 1 ? 30 : 14, bottom: 26, containLabel: true },
       tooltip: {
+        textStyle: { fontSize: 14 + (input.fontDelta || 0) },
         trigger: "item",
         formatter: function (p) {
           var v = p.value || [];
@@ -134,8 +135,9 @@
     });
     return Object.assign(anim(input), {
       color: input.palette,
-      legend: scored.length > 1 && input.opts.showLegend !== false ? { top: 0, textStyle: { color: t.muted }, itemWidth: 10, itemHeight: 6, type: "scroll" } : undefined,
+      legend: scored.length > 1 && input.opts.showLegend !== false ? { top: 0, textStyle: { color: t.muted, fontSize: 12 + (input.fontDelta || 0) }, itemWidth: 10, itemHeight: 6, type: "scroll" } : undefined,
       tooltip: {
+        textStyle: { fontSize: 14 + (input.fontDelta || 0) },
         trigger: "item",
         formatter: function (p) {
           var lines = ["<b>" + esc(p.name) + "</b>"];
@@ -146,7 +148,7 @@
       radar: {
         indicator: indicator, shape: ro.shape === "circle" ? "circle" : "polygon",
         radius: "58%", center: ["50%", scored.length > 1 ? "56%" : "52%"],
-        axisName: { color: t.muted, fontSize: 11 },
+        axisName: { color: t.muted, fontSize: 11 + (input.fontDelta || 0) },
         splitLine: { lineStyle: { color: t.border } },
         splitArea: { show: false },
         axisLine: { lineStyle: { color: t.border } },
@@ -187,10 +189,11 @@
     /* 格子多了(按天 × 几百天)每格只剩一两个像素,再描 2px 的缝就整片看不见了。 */
     var dense = xs.length > 40 || ys.length > 30;
     var cat = function (list) {
-      return { type: "category", data: list, splitArea: { show: false }, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: t.muted, fontSize: 10, hideOverlap: true } };
+      return { type: "category", data: list, splitArea: { show: false }, axisLine: { show: false }, axisTick: { show: false }, axisLabel: { color: t.muted, fontSize: 10 + (input.fontDelta || 0), hideOverlap: true } };
     };
     return Object.assign(anim(input), {
       tooltip: {
+        textStyle: { fontSize: 14 + (input.fontDelta || 0) },
         trigger: "item",
         formatter: function (q) {
           var v = q.value || [];
@@ -202,13 +205,13 @@
       yAxis: Object.assign(cat(ys), { inverse: true }),
       visualMap: {
         min: min === max ? min - 1 : min, max: max, calculable: true, orient: "horizontal", left: "center", bottom: 0,
-        itemHeight: 140, itemWidth: 10, textStyle: { color: t.muted, fontSize: 10 },
+        itemHeight: 140, itemWidth: 10, textStyle: { color: t.muted, fontSize: 10 + (input.fontDelta || 0) },
         formatter: function (v) { return input.fmt(0, v); },
         inRange: { color: [alpha(base, 0.08), alpha(base, 0.55), base] },
       },
       series: [{
         type: "heatmap", data: data,
-        label: { show: ho.showValues === true, color: t.text, fontSize: 10, formatter: function (q) { return input.fmt(0, q.value[2]); } },
+        label: { show: ho.showValues === true, color: t.text, fontSize: 10 + (input.fontDelta || 0), formatter: function (q) { return input.fmt(0, q.value[2]); } },
         itemStyle: dense ? { borderWidth: 0 } : { borderColor: t.surface, borderWidth: 2, borderRadius: 3 },
         emphasis: { itemStyle: { borderColor: t.text, borderWidth: 1 } },
       }],
@@ -235,6 +238,7 @@
     var pct = function (v) { return total > 0 ? (v / total * 100).toFixed(input.opts.percentDecimals == null ? 1 : input.opts.percentDecimals) + "%" : ""; };
     return Object.assign(anim(input), {
       tooltip: {
+        textStyle: { fontSize: 14 + (input.fontDelta || 0) },
         formatter: function (p) {
           var path = (p.treePathInfo || []).slice(1).map(function (x) { return esc(x.name); }).join(" › ");
           return path + "<br/><b>" + esc(input.fmt(0, p.value)) + "</b> <span style=\"opacity:.6\">占全部 " + pct(p.value) + "</span>";
@@ -243,9 +247,9 @@
       series: [{
         type: "treemap", data: top, roam: false, top: 0, left: 0, right: 0, bottom: nested ? 24 : 0,
         nodeClick: nested ? "zoomToNode" : false,
-        breadcrumb: { show: nested, bottom: 0, height: 18, itemStyle: { color: t.surface, borderColor: t.border, textStyle: { color: t.muted } } },
-        label: { show: true, color: "#fff", fontSize: 12, overflow: "truncate", formatter: function (p) { return p.name + "\n" + input.fmt(0, p.value) + "  " + pct(p.value); } },
-        upperLabel: { show: nested, height: 20, color: "#fff", fontSize: 11 },
+        breadcrumb: { show: nested, bottom: 0, height: 18, itemStyle: { color: t.surface, borderColor: t.border, textStyle: { color: t.muted, fontSize: 12 + (input.fontDelta || 0) } } },
+        label: { show: true, color: "#fff", fontSize: 12 + (input.fontDelta || 0), overflow: "truncate", formatter: function (p) { return p.name + "\n" + input.fmt(0, p.value) + "  " + pct(p.value); } },
+        upperLabel: { show: nested, height: 20, color: "#fff", fontSize: 11 + (input.fontDelta || 0) },
         levels: [
           { itemStyle: { borderColor: t.surface, borderWidth: 2, gapWidth: 2 } },
           { colorSaturation: [0.35, 0.6], itemStyle: { borderColorSaturation: 0.7, gapWidth: 1, borderWidth: 1 } },
@@ -276,6 +280,7 @@
     }
     return Object.assign(anim(input), {
       tooltip: {
+        textStyle: { fontSize: 14 + (input.fontDelta || 0) },
         trigger: "axis", axisPointer: { type: "shadow" },
         formatter: function (ps) {
           var p = (ps || []).filter(function (x) { return x.seriesIndex === 1; })[0];
@@ -285,7 +290,7 @@
         },
       },
       grid: { left: 12, right: 16, top: 22, bottom: 8, containLabel: true },
-      xAxis: { type: "category", data: names, axisLine: { lineStyle: { color: t.border } }, axisTick: { show: false }, axisLabel: { color: t.muted, fontSize: 10, hideOverlap: true } },
+      xAxis: { type: "category", data: names, axisLine: { lineStyle: { color: t.border } }, axisTick: { show: false }, axisLabel: { color: t.muted, fontSize: 10 + (input.fontDelta || 0), hideOverlap: true } },
       yAxis: Object.assign(valueAxis(input, ""), { scale: false }),
       series: [
         { type: "bar", stack: "w", silent: true, itemStyle: { color: "transparent" }, emphasis: { disabled: true }, data: base, barMaxWidth: 36 },
@@ -293,7 +298,7 @@
           type: "bar", stack: "w", data: bars, barMaxWidth: 36,
           labelLayout: { hideOverlap: true },
           label: {
-            show: wo.showValues !== false, position: "top", color: t.muted, fontSize: 10,
+            show: wo.showValues !== false, position: "top", color: t.muted, fontSize: 10 + (input.fontDelta || 0),
             formatter: function (p) { var d = p.data.delta; return p.data.total ? input.fmt(0, d) : (d >= 0 ? "+" : "−") + input.fmt(0, Math.abs(d)); },
           },
         },

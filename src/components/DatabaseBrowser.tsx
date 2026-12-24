@@ -2,6 +2,7 @@ import { useWorkspaceReady } from "./WorkspaceOpening";
 import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useObjectSnapshot, type ObjectSnapshot } from "./useObjectSnapshot";
 import { useViewportRange } from "./useGridWindow";
+import { useGridVisible } from "./GridWindowContext";
 import { Activity, Braces, Database, ChevronDown, ChevronUp, Eye, Loader2, RefreshCw, Search, Table2, Upload, Workflow } from "lucide-react";
 import { api } from "../lib/api";
 import { useApp, type DatabaseTab, type TreeNode } from "../store/appStore";
@@ -233,10 +234,8 @@ export default function DatabaseBrowser({ tab, active = true }: { tab: DatabaseT
             connId={tab.connId}
             database={tab.database}
             schema={tab.schema}
-            onClose={() => {
-              setImportOpen(false);
-              setReloadKey((v) => v + 1);
-            }}
+            onClose={() => setImportOpen(false)}
+            onWrite={() => setReloadKey((v) => v + 1)}
           />
         </Suspense>
       )}
@@ -261,6 +260,19 @@ function ObjectList({ objects, query, sort, toggleSort, openObject, snapshot, la
   const { t } = useI18n();
   const { loading, error, items } = snapshot;
   const viewport = useRef<HTMLDivElement>(null);
+  // 搜索无匹配时表体暂时卸载，浏览器会把 scrollLeft 归零。只记录有表体时的位置。
+  const lastLeft = useRef(0);
+  const hasRows = objects.length > 0;
+  const visible = useGridVisible();
+  useLayoutEffect(() => {
+    const el = viewport.current;
+    if (!visible || !hasRows || !el) return;
+    // 搜索结果也可能在后台从空变为有值，此时要等标签页重新显示才能恢复。
+    el.scrollLeft = lastLeft.current;
+    return () => {
+      if (el.clientWidth && el.scrollWidth > el.clientWidth) lastLeft.current = el.scrollLeft;
+    };
+  }, [hasRows, visible]);
   useLayoutEffect(() => {
     if (viewport.current) viewport.current.scrollTop = 0;
   }, [query, sort]);
@@ -268,7 +280,11 @@ function ObjectList({ objects, query, sort, toggleSort, openObject, snapshot, la
   const start = Math.min(rowStart, objects.length);
   const end = Math.min(rowEnd, objects.length);
   return (
-    <div ref={viewport} className="object-grid-wrap" aria-busy={loading}>
+    <div ref={viewport} className="object-grid-wrap" aria-busy={loading}
+      onScroll={({ currentTarget }) => {
+        if (hasRows && currentTarget.clientWidth) lastLeft.current = currentTarget.scrollLeft;
+      }}
+    >
       {objects.length === 0 ? (
         error && !items ? <div className="object-state error" role="alert">{error}</div>
           : loading && !items ? <div className="object-state"><Loader2 size={18} className="spin" /> {t("browser.loading")}</div>

@@ -1,5 +1,7 @@
-import { shiftScope } from "../useDashboardRuntime";
-import { defaultMetricScope } from "../../metrics/queryPlan";
+import { comparisonDataset, componentQueryDataset, componentQueryFilters, type ComponentFilterValueMap, type ComponentFilterValue, type DrillPath, type DrillPathMap } from "../widgetPlan";
+import { activeDashboardFilters, type DashboardFilterValues } from "../filtering";
+import { planOfflineFilters, type FilterPlan } from "./filterPlan";
+import { datasetDates, intersectDates, unavailableScope } from "../dateWindow";
 import type { Metric } from "../../metrics/metricsStore";
 import { executeDataset } from "../query";
 import type { Cell } from "../../../types";
@@ -50,6 +52,13 @@ export interface BakedWidget {
      (它看得到数据库给的列类型,比在浏览器端猜名字准)—— 两边同一条规则,
      不会出现「软件里是日历、导出的页面里是一串日期的下拉」这种事。 */
   dateFilterFields?: string[];
+  filterPlan?: FilterPlan;
+  dayField?: string;
+  fixedView?: boolean;
+  initial?: ComponentFilterValue;
+  path?: DrillPath;
+  range?: { start: string; end: string };
+  notice?: string;
   /* 哪些字段是时间。判定用跟看板同一个 isTimeField(它看得到数据库给的列类型),
      在这儿定好写进文件 —— 渲染端原来是拿字段名做正则猜的(写死了「日期/周/月/年」
      这些词),换个公司换套命名就全不认识了。 */
@@ -69,11 +78,18 @@ export interface BakedDashboard {
   title: string;
   description: string;
   generatedAt: string;
-  scope: { start: string; end: string };
+  scope?: { start: string; end: string };
+  filters?: DashboardDocument["filters"];
   widgets: BakedWidget[];
 }
 
-/** 复刻 resolveMetricIds:把指标定义并入看板级覆盖,产出内嵌用的轻量定义(不含 columnIndex)。 */
+export interface ExportView {
+  values?: DashboardFilterValues;
+  drill?: import("../domain").DashboardDrillFilter;
+  components?: ComponentFilterValueMap;
+  paths?: DrillPathMap;
+}
+
 /**
  * 组件的主指标。
  *
@@ -119,33 +135,27 @@ function resolveDefs(widget: DashboardWidget, ids: string[], defs: DashboardMetr
 }
 
 /**
- * 把整张看板(已 resolveSemanticDocument)按每个组件的锁定范围烘成自包含数据。
- * 对可下钻组件用「前缀分组」逐层取数(每层都是该层真实聚合、含所有路径),
- * 浏览器端下钻只按路径过滤已烘表 —— 任何聚合口径(含平均/比率)都精确。
+ * 可合并的指标按筛选粒度取数，网页从同一份数据生成各层结果。
+ * 其余组件保留数据库按原维度与逐层下钻维度聚合的结果。
  */
 export async function bakeDashboard(
   document: DashboardDocument,
   centralMetrics: Metric[],
   translateError: Parameters<typeof executeDataset>[1],
+  view: ExportView = {},
 ): Promise<{ baked: BakedDashboard; warnings: string[] }> {
   const warnings: string[] = [];
 
-  /* 取数一律走 executeDataset。这里本来自己写了一套「数据集怎么变成 SQL」:语义的过
-     编译器,别的直接用 ds.sql —— 于是 groupBy 和 metricScope 在这条路上没有效果,
-     导出的页面里下钻是平的、同环比跟本期一模一样。同一件事不该有两套写法,那一套
-     迟早跟另一套走散,而且走散了也不报错,只是数不对。 */
-  const run = async (ds: DashboardDataset): Promise<BakedTable> => {
-    const res = await executeDataset(ds, translateError, EXPORT_ROW_CAP, [], undefined, centralMetrics);
-    return { columns: res.columns.map((c) => c.name), rows: res.rows, capped: res.rows.length >= EXPORT_ROW_CAP };
-  };
   const warnRows = (title: string, table: BakedTable, suffix = "") => {
     if (table.capped) warnings.push(`「${title}」${suffix}数据达到 ${EXPORT_ROW_CAP} 行上限,已截断 —— 请收紧该组件的锁定范围`);
     else if (table.rows.length >= SOFT_ROW_WARN) warnings.push(`「${title}」${suffix}约 ${table.rows.length} 行,文件会偏大 —— 可考虑收紧锁定范围`);
   };
 
   const widgets: BakedWidget[] = [];
+  const visible = new Set(document.widgets.filter(w => w.visible).map(w => w.id));
   for (const widget of document.widgets) {
-    if (isStaticWidget(widget.type)) {
+    // Preserve layout for re-import without leaking a hidden card's query results.
+    if (isStaticWidget(widget.type) || !widget.visible || (widget.parentId && !visible.has(widget.parentId))) {
       widgets.push({ widget, metrics: { primary: [], secondary: [] }, drillDimensions: [], data: {} });
       continue;
     }
@@ -164,64 +174,104 @@ export async function bakeDashboard(
       continue;
     }
 
-    /* 下钻靠改写 groupBy 逐层重跑。两种模型现在都支持(数据集模型带着重编的原料),
-       所以导出的页面里下钻也照样能用。 */
+    const filters = activeDashboardFilters(ds, document.filters ?? [], view.values ?? {}, view.drill);
+    const run = async (source: DashboardDataset): Promise<BakedTable> => {
+      const res = await executeDataset(source, translateError, EXPORT_ROW_CAP, filters, undefined, centralMetrics);
+      return { columns: res.columns.map(c => c.name), rows: res.rows, capped: !!res.truncated || res.rows.length >= EXPORT_ROW_CAP };
+    };
     const drillDimensions = widget.type === "bar" || widget.type === "pie" || widget.type === "funnel"
       ? (widget.options.chart?.drillDimensions ?? [])
       : [];
     const data: BakedWidget["data"] = {};
     let note: string | undefined;
+    let notice: string | undefined;
+    let filterPlan: FilterPlan | undefined;
+    const dates = dateFilterFieldsOf(widget, ds);
+    const local = widget.filtersEnabled ? view.components?.[widget.id] : undefined;
+    const range = datasetDates(ds);
+    let fixedView = false;
+    let dayField: string | undefined;
     try {
-      /* base 一定要烘。原来这儿是 if(有下钻) 烘层表 else 烘 base —— 配了下钻的组件
-         就一张 base 都没有,而没下钻时(path 为空)渲染端找的正是 base,于是一张配了
-         下钻的饼图导出来永远是「暂无数据」。层表是下钻之后才用的,替代不了它。 */
-      const table = await run(ds);
-      warnRows(widget.title, table);
-      data.base = table;
-
-      if (drillDimensions.length > 0) {
-        /* 层表要连着组件自己的维度一起分组。groupBy 是「替换」掉维度而不是追加,
-           只传下钻维度的话,第 0 层就只按主管分组、没有大区那一列 —— 浏览器端想把
-           行过滤到「北京大区」都无从下手,钻进去看到的是全国的主管。 */
-        const baseDims = widget.bindings.dimensions?.length
-          ? widget.bindings.dimensions
-          : (widget.bindings.dimension ? [widget.bindings.dimension] : []);
-        const levels: BakedTable[] = [];
-        for (let level = 0; level < drillDimensions.length; level += 1) {
-          const groupBy = [...baseDims, ...drillDimensions.slice(0, level + 1)]
-            .filter((d, i, all) => all.indexOf(d) === i);
-          const levelTable = await run({ ...ds, groupBy });
-          warnRows(widget.title, levelTable, `第 ${level + 1} 层`);
-          levels.push(levelTable);
+      const planned = planOfflineFilters(widget, ds, drillDimensions);
+      if (planned && "plan" in planned) {
+        const table = await run(planned.dataset);
+        if (table.capped) {
+          notice = "筛选明细超出上限，仅显示汇总。请缩小取数范围后重新导出";
+        } else {
+          data.base = table;
+          filterPlan = planned.plan;
+          warnRows(widget.title, table);
         }
-        data.levels = levels;
+      } else if (planned) {
+        notice = planned.reason + "，仅支持按现有分组筛选";
       }
-      if (widget.type === "kpi" && widget.options.kpi?.showComparison) {
-        const base = ds.metricScope ?? defaultMetricScope();
-        const [period, year] = await Promise.all([
-          run({ ...ds, metricScope: shiftScope(base, "period") }).catch(() => undefined),
-          run({ ...ds, metricScope: shiftScope(base, "year") }).catch(() => undefined),
-        ]);
+      if (!data.base) {
+        // For a non-mergeable metric keep the current view correct. Never
+        // silently drop an active selection just because no slice was available.
+        const localFilters = componentQueryFilters(widget, local);
+        const constrained = dates.length ? componentQueryDataset(ds, local) : ds;
+        fixedView = !!(localFilters.length || constrained !== ds);
+        if (fixedView) {
+          filters.push(...localFilters);
+          notice = "已按导出时的组件筛选固定数据" + (notice ? " · " + notice.split("，")[0] : "");
+        }
+        data.base = await run(constrained);
+        const q = ds.compiledFrom?.query;
+        const axis = q?.dateField ?? q?.dateRange?.field;
+        if (axis && data.base.columns.includes(axis) && ["raw", "day"].includes(q?.grains?.[axis] ?? "raw")) dayField = axis;
+        warnRows(widget.title, data.base);
+        if (drillDimensions.length && !unavailableScope(ds)) {
+          const baseDims = widget.bindings.dimensions?.length
+            ? widget.bindings.dimensions : widget.bindings.dimension ? [widget.bindings.dimension] : [];
+          data.levels = [];
+          for (let i = 0; i < drillDimensions.length; i++) {
+            const groupBy = [...new Set([...baseDims, ...drillDimensions.slice(0, i + 1)])];
+            // Top N is per parent, never a global limit across all drill paths.
+            const from = ds.compiledFrom;
+            const compiledFrom = from && { ...from, query: { ...from.query, topN: 0 } };
+            const level = await run({ ...constrained, groupBy, compiledFrom });
+            warnRows(widget.title, level, "下钻");
+            data.levels.push(level);
+          }
+        }
+        const absent = widget.filtersEnabled && widget.filterFields?.some(name => !data.base?.columns.includes(name));
+        if (!notice && absent && data.base.rows.length) notice = "快照缺少部分筛选列，仅显示可用条件";
+      }
+      if (data.base.capped || data.levels?.some(t => t.capped)) notice = "数据已截断，请缩小取数范围后重新导出";
+      if (notice) warnings.push("「" + widget.title + "」" + notice);
+      if (!fixedView && widget.type === "kpi" && widget.options.kpi?.showComparison) {
+        const limit = intersectDates(document.metricScope, widget.options.lockedScope);
+        const compare = (kind: "period" | "year") => {
+          const prior = comparisonDataset(ds, kind, limit);
+          return prior ? run(prior).catch(() => undefined) : undefined;
+        };
+        const [period, year] = await Promise.all([compare("period"), compare("year")]);
         data.comparison = { period, year };
       }
     } catch (error) {
-      note = `取数失败:${String(error)}`;
+      // A database message may include the full query or local paths. It belongs
+      // in the author's feedback only, never inside a shared HTML file.
+      warnings.push("「" + widget.title + "」取数失败 " + String(error));
+      note = "导出时未能取得数据，请检查数据源后重新导出";
     }
     widgets.push({
       widget, metrics: { primary, secondary }, dimensionLabels: ds.dimensionLabels,
-      dateFilterFields: dateFilterFieldsOf(widget, ds),
+      dateFilterFields: dates, filterPlan, notice, dayField, fixedView,
+      initial: fixedView ? undefined : local,
+      path: view.paths?.[widget.id]?.slice(0, drillDimensions.length),
+      range: range && { start: range.start, end: range.end },
       timeFields: (ds.fields ?? []).filter((f) => isTimeField({ name: f.name, type: f.typeName })).map((f) => f.name),
       drillDimensions, data, note,
     });
   }
 
-  const scope = document.metricScope ?? defaultMetricScope();
   return {
     baked: {
       title: document.title || "未命名看板",
       description: document.description || "",
       generatedAt: new Date().toISOString(),
-      scope: { start: scope.start, end: scope.end },
+      scope: intersectDates(document.metricScope),
+      filters: (document.filters ?? []).map(f => ({ ...f, defaultValue: view.values?.[f.id] ?? f.defaultValue })),
       widgets,
     },
     warnings,

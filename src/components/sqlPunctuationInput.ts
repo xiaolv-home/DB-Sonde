@@ -17,7 +17,7 @@ const SETTLE_MS = 50;
 /** 换出来以后要走自动配对的 */
 const PAIRED = new Set(["(", ")", "'", "\""]);
 
-function typedInput(kind: DbKind | undefined) {
+function typedInput(kind: DbKind | undefined, autoPairs: boolean) {
   return EditorView.inputHandler.of((view, from, to, text) => {
     if (view.composing) return false; // 组字中:交给下面的 composedInput 收尾
     // 普通英文按键无需转换,避免长脚本每打一字都复制光标前的全文。
@@ -25,7 +25,7 @@ function typedInput(kind: DbKind | undefined) {
     const replacement = asciiPunctuationFor(text, view.state.sliceDoc(0, from), kind);
     if (replacement == null) return false;
     // 单个括号 / 引号交给自动配对:和直接敲英文的一样补右边那个、跳过已经补上的
-    const bracket = PAIRED.has(replacement) ? insertBracket(view.state, replacement) : null;
+    const bracket = autoPairs && PAIRED.has(replacement) ? insertBracket(view.state, replacement) : null;
     view.dispatch(bracket ?? {
       changes: { from, to, insert: replacement },
       selection: { anchor: from + replacement.length },
@@ -76,6 +76,6 @@ function composedInput(kind: DbKind | undefined) {
 }
 
 /** 放进 SQL 编辑器的 extensions */
-export function sqlPunctuationInput(kind: DbKind | undefined): Extension {
-  return [typedInput(kind), composedInput(kind)];
+export function sqlPunctuationInput(kind: DbKind | undefined, autoPairs = true): Extension {
+  return [typedInput(kind, autoPairs), composedInput(kind)];
 }

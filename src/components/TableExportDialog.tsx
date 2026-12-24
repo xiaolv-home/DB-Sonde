@@ -1,3 +1,4 @@
+import { usePreferences } from "../store/preferences";
 import { useDismissTransition } from "../hooks/useDismissTransition";
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { Download, FileSpreadsheet, Loader2, Plus, Search, X } from "lucide-react";
@@ -26,7 +27,7 @@ export default function TableExportDialog({ table, columns, kind, initialWhere, 
   const nextId = useRef(0);
   const [selected, setSelected] = useState(() => new Set(columns.map(c => c.name)));
   const [search, setSearch] = useState("");
-  const [commentHeaders, setCommentHeaders] = useState(false);
+  const [commentHeaders, setCommentHeaders] = useState(() => usePreferences.getState().commentHeaders);
   const [includeCurrent, setIncludeCurrent] = useState(true);
   const [filters, setFilters] = useState<FilterRow[]>([]);
   const [feedback, setFeedback] = useState("");

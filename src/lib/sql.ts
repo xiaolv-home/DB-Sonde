@@ -1,3 +1,5 @@
+import type { FilterOp } from "./queryResultView";
+import { isNumericType } from "./columnTypes";
 import { dialectFor, paginationClause } from "./databaseDialect";
 import type { Cell, DbKind } from "../types";
 
@@ -73,6 +75,33 @@ export function checkWhereClause(where: string, kind?: DbKind): string | null {
 export function andWhere(current: string, clause: string): string {
   const cur = current.trim();
   return cur ? `(${cur}) AND ${clause}` : clause;
+}
+
+/** SQL pattern matching requires a text operand for typed columns on these engines. */
+export function likeColumn(kind: DbKind | undefined, name: string): string {
+  const column = quoteIdent(kind, name);
+  if (kind === "postgres") return "CAST(" + column + " AS TEXT)";
+  if (kind === "clickhouse") return "toString(" + column + ")";
+  return column;
+}
+
+/** Grid "contains" accepts literal text. Wildcards remain available in the raw WHERE field. */
+export function buildValueFilter(kind: DbKind | undefined, name: string, value: Cell, op: FilterOp, typeName?: string): string {
+  const column = quoteIdent(kind, name);
+  if (value == null) {
+    if (op !== "=" && op !== "<>") throw new Error("空值只支持 IS NULL 或 IS NOT NULL");
+    return column + (op === "<>" ? " IS NOT NULL" : " IS NULL");
+  }
+  if (op === "like") {
+    const text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    const left = likeColumn(kind, name);
+    if (kind === "clickhouse") return "position(" + left + ", " + sqlLiteral(text, kind) + ") > 0";
+    const pattern = "%" + text.replace(/[!%_]/g, "!$&") + "%";
+    return left + " LIKE " + sqlLiteral(pattern, kind) + " ESCAPE '!'";
+  }
+  const exactNumber = typeof value === "string" && isNumericType(typeName)
+    && /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim());
+  return column + " " + op + " " + (exactNumber ? value.trim() : sqlLiteral(value, kind));
 }
 
 function assertWhere(where: string | undefined, kind?: DbKind): string | undefined {

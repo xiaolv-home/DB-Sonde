@@ -139,7 +139,14 @@ export interface WidgetQuery {
   dimensions: string[];
   /** 维度 → 时间粒度。只对时间字段有意义,不填按原样。 */
   grains?: Record<string, TimeGrain>;
-  /** 看板的数据日期,落成 WHERE。不传表示不按日期收窄。 */
+  /** 保留原始日期列，选择全部日期时组件仍可独立筛选。 */
+  dateField?: string;
+  /** 离线筛选单独保留日粒度，同时允许横轴按月、季度等分组。 */
+  dayBucket?: { field: string; alias: string };
+  textFilters?: { field: string; value: string }[];
+  /** 两层约束没有交集，或原本的限定字段已不可用。 */
+  emptyScope?: boolean;
+  /** 已合并的日期限制，按原始列筛选。 */
   dateRange?: { field: string; start: string; end: string };
   /** 要汇总的度量字段。 */
   measures: Array<{ field: string; agg: AggKind; alias?: string }>;
@@ -188,11 +195,14 @@ export function buildWidgetSql(dataset: Dataset, query: WidgetQuery, kind: DbKin
   // 维度可能带时间粒度,分组和取值都得用截断后的表达式,不能一个用原列一个用表达式。
   const dimExpr = (name: string) => grainExpr(kind, q(name), query.grains?.[name] ?? "raw");
 
+  const bucket = query.dayBucket;
+  const dayExpr = bucket && grainExpr(kind, q(bucket.field), "day");
   const selected = [
     ...dims.map((d) => {
       const expr = dimExpr(d);
       return expr === q(d) ? expr : `${expr} AS ${q(d)}`;
     }),
+    ...(bucket ? [dayExpr + " AS " + q(bucket.alias)] : []),
     ...measures.map((m) => `${aggExpr(kind, m.agg, m.field)} AS ${q(m.alias || m.field)}`),
   ];
 
@@ -202,9 +212,17 @@ export function buildWidgetSql(dataset: Dataset, query: WidgetQuery, kind: DbKin
       ? `${q(f.field)} = ${sqlLiteral(f.values[0], kind)}`
       : `${q(f.field)} IN (${f.values.map((v) => sqlLiteral(v, kind)).join(", ")})`);
 
+  for (const { field, value } of query.textFilters ?? []) {
+    if (!value) continue;
+    const expr = kind === "postgres" ? "CAST(" + q(field) + " AS TEXT)"
+      : kind === "clickhouse" ? "toString(" + q(field) + ")" : q(field);
+    where.push(containsExpr(kind, "LOWER(" + expr + ")", "LOWER(" + sqlLiteral(value, kind) + ")"));
+  }
   // 看板顶上的数据日期:落在原始日期列上,而不是截断后的表达式,这样索引还用得上。
   const range = query.dateRange;
-  if (range?.field && range.start && range.end) {
+  if (query.emptyScope) {
+    where.push("1 = 0");
+  } else if (range?.field && range.start && range.end) {
     if (!isCalendarDay(range.start) || !isCalendarDay(range.end) || range.start > range.end)
       throw new Error("日期范围无效，未执行查询");
     const text = /char|text|string|clob/i.test(dataset.fields.find((f) => f.name === range.field)?.type ?? "");
@@ -224,12 +242,16 @@ export function buildWidgetSql(dataset: Dataset, query: WidgetQuery, kind: DbKin
     }
   }
 
+  // 没有分组的聚合在空集上也会生成一行 NULL / 0，不能把它显示成实际的指标。
+  if (!dims.length && !bucket && measures.length && where.length) having.unshift("COUNT(*) > 0");
   const lines = [
     `SELECT ${selected.length ? selected.join(", ") : "*"}`,
     `FROM (${inner}) ${q("t")}`,
   ];
   if (where.length) lines.push(`WHERE ${where.join(" AND ")}`);
-  if (dims.length) lines.push(`GROUP BY ${dims.map(dimExpr).join(", ")}`);
+  const groups = dims.map(dimExpr);
+  if (dayExpr && !groups.includes(dayExpr)) groups.push(dayExpr);
+  if (groups.length) lines.push("GROUP BY " + groups.join(", "));
   if (having.length) lines.push(`HAVING ${having.join(" AND ")}`);
 
   /* 排序。优先用组件上设的那份(orderBy),其次是「前 N 名」,都没有就按维度升序。

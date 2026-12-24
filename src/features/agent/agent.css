@@ -8,7 +8,7 @@
   overflow: auto;
 }
 .agent-intro {
-  font-size: 12px;
+  font-size: var(--fs-12);
   line-height: 1.6;
   color: var(--text-3);
   border: 1px solid var(--border);
@@ -32,7 +32,7 @@
   gap: 8px;
   padding: 5px 8px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: var(--fs-12);
 }
 .agent-step svg { flex: 0 0 auto; margin-top: 2px; color: var(--text-3); }
 .agent-step.todo { opacity: .45; }
@@ -45,7 +45,7 @@
 .agent-step-name { color: var(--text-2); }
 .agent-step.done .agent-step-name, .agent-step.active .agent-step-name { color: var(--text); }
 .agent-step-detail {
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--text-3);
   line-height: 1.45;
   word-break: break-word;
@@ -61,15 +61,15 @@
   gap: 8px;
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
-.agent-ask-q { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); }
+.agent-ask-q { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12-5); color: var(--text); }
 .agent-ask-opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.agent-ask-free .input { width: 100%; font-size: 12px; }
+.agent-ask-free .input { width: 100%; font-size: var(--fs-12); }
 
 .agent-report {
   border: 1px solid var(--border);
   border-radius: 9px;
   padding: 11px 13px;
-  font-size: 13px;
+  font-size: var(--fs-13);
   line-height: 1.7;
 }
 .agent-report p { margin: 0 0 6px; }
@@ -85,19 +85,19 @@
   border-radius: 9px;
   padding: 10px 12px;
 }
-.agent-failed-h { display: flex; align-items: center; gap: 6px; color: var(--red); font-size: 12.5px; margin-bottom: 6px; }
+.agent-failed-h { display: flex; align-items: center; gap: 6px; color: var(--red); font-size: var(--fs-12-5); margin-bottom: 6px; }
 .agent-failed pre {
   margin: 0;
-  font: 11.5px/1.6 var(--mono);
+  font: var(--fs-11-5)/1.6 var(--mono);
   color: var(--text-2);
   white-space: pre-wrap;
   word-break: break-word;
 }
 
-.agent-usage { font-size: 11px; color: var(--text-3); padding: 0 2px; }
+.agent-usage { font-size: var(--fs-11); color: var(--text-3); padding: 0 2px; }
 
 .agent-input { display: flex; flex-direction: column; gap: 6px; margin-top: auto; }
-.agent-input textarea { resize: vertical; font-size: 12.5px; }
+.agent-input textarea { resize: vertical; font-size: var(--fs-12-5); }
 .agent-input .btn { align-self: flex-end; }
 
 /* 建好的看板 */
@@ -109,12 +109,12 @@
   flex-direction: column;
   gap: 7px;
 }
-.agent-built-h { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; }
+.agent-built-h { display: flex; align-items: center; gap: 6px; font-size: var(--fs-13); font-weight: 600; }
 .agent-built-h svg { color: var(--green); }
-.agent-built p { margin: 0; font-size: 12px; color: var(--text-2); line-height: 1.6; }
+.agent-built p { margin: 0; font-size: var(--fs-12); color: var(--text-2); line-height: 1.6; }
 .agent-built p b { color: var(--text); }
 .agent-built .btn { align-self: flex-start; }
-.agent-review { margin: 0; padding-left: 18px; font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+.agent-review { margin: 0; padding-left: 18px; font-size: var(--fs-11-5); color: var(--text-3); line-height: 1.6; }
 
 /* 没做到的要求 —— 顶在结论前面,不能让人看完才发现漏了条件 */
 .agent-dropped {
@@ -123,13 +123,13 @@
   padding: 9px 12px;
   background: color-mix(in srgb, var(--amber) 8%, transparent);
 }
-.agent-dropped-h { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--amber); margin-bottom: 5px; }
-.agent-dropped ul { margin: 0; padding-left: 18px; font-size: 11.5px; line-height: 1.65; color: var(--text-2); }
+.agent-dropped-h { display: flex; align-items: center; gap: 6px; font-size: var(--fs-12-5); color: var(--amber); margin-bottom: 5px; }
+.agent-dropped ul { margin: 0; padding-left: 18px; font-size: var(--fs-11-5); line-height: 1.65; color: var(--text-2); }
 
 /* 正在跑的那一步的秒表 —— 静止的转圈和真死循环长得一样,得给个数 */
 .agent-step-elapsed {
   margin-left: 7px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
@@ -146,16 +146,16 @@
 }
 .agent-debug-bar { display: flex; align-items: center; gap: 7px; }
 .agent-debug-bar select { flex: 1; min-width: 0; }
-.agent-debug-desc { font-size: 11.5px; color: var(--text-3); line-height: 1.6; }
+.agent-debug-desc { font-size: var(--fs-11-5); color: var(--text-3); line-height: 1.6; }
 .agent-debug-write { color: var(--amber); }
-.agent-debug-label { font-size: 11px; color: var(--text-3); }
+.agent-debug-label { font-size: var(--fs-11); color: var(--text-3); }
 .agent-debug-label.ok { color: var(--green); }
 .agent-debug-label.bad { color: var(--red); }
 .agent-debug-io {
   width: 100%;
   box-sizing: border-box;
   font-family: var(--mono, ui-monospace, monospace);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   line-height: 1.5;
   padding: 7px 9px;
   border: 1px solid var(--border);
@@ -167,12 +167,12 @@
 .agent-debug-io.out { margin: 0; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
 .agent-debug-io.out.ok { border-color: color-mix(in srgb, var(--green) 45%, var(--border)); }
 .agent-debug-io.out.bad { border-color: color-mix(in srgb, var(--red) 45%, var(--border)); }
-.agent-debug-schema summary { font-size: 11px; color: var(--text-3); cursor: pointer; }
+.agent-debug-schema summary { font-size: var(--fs-11); color: var(--text-3); cursor: pointer; }
 .agent-debug-schema pre {
   margin: 6px 0 0;
   max-height: 200px;
   overflow: auto;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--text-2);
   background: var(--surface-2);
   border: 1px solid var(--border);
@@ -182,7 +182,7 @@
 .agent-debug-audit { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
 .agent-debug-audit li {
   display: flex; align-items: baseline; gap: 7px;
-  font-size: 11px; padding: 3px 6px;
+  font-size: var(--fs-11); padding: 3px 6px;
   border-radius: var(--radius-sm); background: var(--surface-2);
 }
 .agent-debug-audit li.bad { background: color-mix(in srgb, var(--red) 12%, var(--surface-2)); }
@@ -193,7 +193,7 @@
 /* 正在跑的那一步在等什么 —— 转圈只说明"在跑",这行说明"在跑什么" */
 .agent-step-doing {
   margin-left: 7px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   color: var(--accent);
   font-family: var(--mono, ui-monospace, monospace);
 }

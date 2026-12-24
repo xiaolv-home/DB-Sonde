@@ -26,6 +26,10 @@ interface DatasetsState {
   remove: (id: string) => Promise<void>;
 }
 
+// A list request may finish after newer saves/deletes. Retain only the
+// writes completed during the latest read, then merge them into its snapshot.
+let reading: Map<string, Dataset | null> | undefined;
+
 export const useDatasets = create<DatasetsState>((set, get) => ({
   open: false,
   datasets: [],
@@ -43,15 +47,27 @@ export const useDatasets = create<DatasetsState>((set, get) => ({
     void get().load();
   },
   async load() {
+    const changes = new Map<string, Dataset | null>();
+    reading = changes;
     set({ loading: true, error: undefined });
     try {
-      set({ datasets: await datasetRepository.list(), loading: false, loaded: true });
+      const items = await datasetRepository.list();
+      if (reading !== changes) return;
+      const byId = new Map(items.map(item => [item.id, item]));
+      for (const [id, dataset] of changes) {
+        if (dataset) byId.set(id, dataset);
+        else byId.delete(id);
+      }
+      set({ datasets: [...byId.values()], loading: false, loaded: true });
     } catch (error) {
-      set({ loading: false, error: String(error) });
+      if (reading === changes) set({ loading: false, error: String(error) });
+    } finally {
+      if (reading === changes) reading = undefined;
     }
   },
   async save(dataset) {
     const saved = await datasetRepository.save(dataset);
+    reading?.set(saved.id, saved);
     set((s) => ({
       datasets: s.datasets.some((item) => item.id === saved.id)
         ? s.datasets.map((item) => (item.id === saved.id ? saved : item))
@@ -61,6 +77,7 @@ export const useDatasets = create<DatasetsState>((set, get) => ({
   },
   async remove(id) {
     await datasetRepository.delete(id);
+    reading?.set(id, null);
     set((s) => ({ datasets: s.datasets.filter((item) => item.id !== id) }));
   },
 }));

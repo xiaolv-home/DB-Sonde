@@ -1,11 +1,11 @@
 import { useDismissTransition } from "../hooks/useDismissTransition";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { nanoid } from "nanoid";
 import { CheckCircle2, XCircle, Loader2, X, Info } from "lucide-react";
 import { useApp } from "../store/appStore";
 import { api } from "../lib/api";
 import { connectionEndpointChanged } from "../store/connectionsSlice";
-import { hasRunningTask } from "../lib/workspaceSession";
+import { assertConnectionIdle } from "../store/connectionActivity";
 import { DB_KINDS, COMPAT_PRESETS, type ConnectionConfig, type DbKind } from "../types";
 import { useI18n } from "../hooks/useI18n";
 
@@ -39,7 +39,7 @@ function defaults(editing?: ConnectionConfig): ConnectionConfig {
 export default function ConnectionDialog() {
   const { t, language } = useI18n();
   const editing = useApp((s) => s.dialogEditing);
-  const [cfg, setCfg] = useState<ConnectionConfig>(defaults(editing));
+  const [cfg, setCfg] = useState<ConnectionConfig>(() => defaults(editing));
   const [password, setPassword] = useState("");
   const [test, setTest] = useState<{ s: "idle" | "run" | "ok" | "err"; m: string }>({
     s: "idle",
@@ -50,7 +50,15 @@ export default function ConnectionDialog() {
   const isSqlite = cfg.kind === "sqlite";
   const isOracle = cfg.kind === "oracle";
 
-  const patch = (p: Partial<ConnectionConfig>) => setCfg((c) => ({ ...c, ...p }));
+  const testVersion = useRef(0);
+  const invalidateTest = () => {
+    testVersion.current++;
+    setTest({ s: "idle", m: "" });
+  };
+  const patch = (p: Partial<ConnectionConfig>) => {
+    if (connectionEndpointChanged(cfg, { ...cfg, ...p })) invalidateTest();
+    setCfg(c => ({ ...c, ...p }));
+  };
 
   const setKind = (kind: DbKind) => {
     const dp = DB_KINDS.find((k) => k.value === kind)?.defaultPort ?? 0;
@@ -60,12 +68,13 @@ export default function ConnectionDialog() {
   const { ref, closing, dismiss: close } = useDismissTransition(() => useApp.getState().closeDialog());
 
   const doTest = async () => {
+    const versionId = ++testVersion.current;
     setTest({ s: "run", m: "" });
     try {
       const version = await api.testConnection(cfg, password || null);
-      setTest({ s: "ok", m: version });
+      if (versionId === testVersion.current) setTest({ s: "ok", m: version });
     } catch (e) {
-      setTest({ s: "err", m: String(e) });
+      if (versionId === testVersion.current) setTest({ s: "err", m: String(e) });
     }
   };
 
@@ -75,13 +84,7 @@ export default function ConnectionDialog() {
       const name = cfg.name.trim() || defaultName(cfg);
       const toSave = { ...cfg, name };
       if (editing && connectionEndpointChanged(editing, toSave)) {
-        const state = useApp.getState();
-        if (state.connecting[toSave.id] || state.tabs.some(tab =>
-          tab.connId === toSave.id && (hasRunningTask(tab) || state.dirtyTabs[tab.id]))) {
-          throw new Error(language === "en"
-            ? "Finish running tasks and save or discard table edits before changing this connection."
-            : "请先结束正在运行的任务，并保存或撤销表格修改，再更改连接。");
-        }
+        assertConnectionIdle(useApp.getState(), toSave.id);
       }
       await api.saveConnection(toSave);
       await useApp.getState().refreshConnections();
@@ -101,7 +104,7 @@ export default function ConnectionDialog() {
   };
 
   return (
-    <div ref={ref} inert={closing} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
+    <div ref={ref} inert={closing || saving} className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && close()}>
       <div className="modal" role="dialog" aria-modal="true" aria-label={editing ? t("connection.edit") : t("connection.new")}>
         <div className="modal-head">
           <h3>{editing ? t("connection.edit") : t("connection.new")}</h3>
@@ -215,7 +218,7 @@ export default function ConnectionDialog() {
                 </div>
               </div>
               <div className="form-row">
-                <div className="muted" style={{ display: "flex", gap: 8, fontSize: 12, lineHeight: 1.5 }}>
+                <div className="muted" style={{ display: "flex", gap: 8, fontSize: "var(--fs-12)", lineHeight: 1.5 }}>
                   <Info size={15} style={{ flex: "0 0 auto", marginTop: 1, color: "var(--accent)" }} />
                   <span>
                     {cfg.oracleThick ? t("connection.oracleThickHint") : t("connection.oraclePending")}
@@ -291,9 +294,9 @@ export default function ConnectionDialog() {
                   type="password"
                   placeholder={editing ? t("connection.passwordKeep") : ""}
                   value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  onChange={(e) => { invalidateTest(); setPassword(e.target.value); }}
                 />
-                <div className="muted" style={{ marginTop: 7, fontSize: 12, lineHeight: 1.5 }}>
+                <div className="muted" style={{ marginTop: 7, fontSize: "var(--fs-12)", lineHeight: 1.5 }}>
                   {t("connection.sessionPasswordHelp")}
                 </div>
               </div>

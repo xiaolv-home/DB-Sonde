@@ -6,6 +6,7 @@ import { useApp, type RoutineTab } from "../store/appStore";
 import type { QueryResult, RoutineDetails } from "../types";
 import ElapsedTime from "./ElapsedTime";
 import ResultGrid from "./ResultGrid";
+import { useResultViewport } from "./useGridViewport";
 
 export default function RoutineWorkspace({ tab }: { tab: RoutineTab }) {
   const [details, setDetails] = useState<RoutineDetails>();
@@ -42,6 +43,7 @@ export default function RoutineWorkspace({ tab }: { tab: RoutineTab }) {
   };
   const sets = result ? [result, ...(result.additionalResults ?? [])] : [];
   const current = sets[selected];
+  const viewport = useResultViewport(String(selected), current?.columns);
   return <div className="routine-workspace">
     <header className="routine-heading"><Workflow size={20} /><div><strong>{tab.routineName}</strong><small>{tab.connName} · {tab.database}{tab.schema ? ` / ${tab.schema}` : ""} · {tab.routineKind === "procedure" ? "存储过程" : "函数"}</small></div><button className="btn primary" disabled={loading || !details || tab.running} onClick={() => void run()}>{tab.running ? <Loader2 size={14} className="spin" /> : <Play size={14} />} {tab.running ? "执行中" : "执行"}</button></header>
     {loading && <div className="object-state"><Loader2 className="spin" size={18} /> 正在读取参数…</div>}
@@ -51,6 +53,6 @@ export default function RoutineWorkspace({ tab }: { tab: RoutineTab }) {
     </div>}
     {error && <div className="routine-error" role="alert">{error}</div>}
     {sets.length > 0 && <div className="routine-results-tabs">{sets.map((s, i) => <button key={i} className={`btn sm ${selected === i ? "primary" : "ghost"}`} onClick={() => setSelected(i)}>结果 {i + 1} · {s.columns.length ? `${s.rows.length} 行` : `影响 ${s.rowsAffected ?? 0} 行`}{s.truncated ? "（已截断）" : ""}</button>)}<span>{result?.elapsedMs} ms</span></div>}
-    <div className="routine-result" aria-busy={!!tab.running}>{tab.running ? <div className="routine-running" role="status"><Loader2 size={24} className="spin" /><b>正在执行{tab.routineKind === "procedure" ? "存储过程" : "函数"}</b><span><ElapsedTime tabId={tab.id} interval={100} /> 秒 · 等待数据库返回</span></div> : current ? current.columns.length ? <ResultGrid key={selected} result={current} /> : <div className="object-state">执行完成 · 影响 {current.rowsAffected ?? 0} 行</div> : !loading && !error && <div className="object-state">执行结果将在这里显示</div>}</div>
+    <div className="routine-result" aria-busy={!!tab.running}>{tab.running ? <div className="routine-running" role="status"><Loader2 size={24} className="spin" /><b>正在执行{tab.routineKind === "procedure" ? "存储过程" : "函数"}</b><span><ElapsedTime tabId={tab.id} interval={100} /> 秒 · 等待数据库返回</span></div> : current ? current.columns.length ? <ResultGrid key={selected} result={current} {...viewport} /> : <div className="object-state">执行完成 · 影响 {current.rowsAffected ?? 0} 行</div> : !loading && !error && <div className="object-state">执行结果将在这里显示</div>}</div>
   </div>;
 }

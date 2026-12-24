@@ -1,3 +1,4 @@
+import { usePreferences } from "./preferences";
 import { getStoredLanguage, translate } from "../i18n";
 import { readStoredText, writeStoredText } from "../lib/jsonStorage";
 import { acceptsPaneHeight, clampPaneHeight, PY_OUTPUT_MIN_HEIGHT, RESULT_MIN_HEIGHT } from "../lib/paneSizes";
@@ -102,7 +103,7 @@ export const createShellSlice: ShellSlice = (set, get) => ({
         setTimeout(() => {
             if (get().toast === t)
                 set({ toast: undefined });
-        }, 3200);
+        }, usePreferences.getState().toastDuration);
     },
     setSidebarWidth(w) {
         if (!Number.isFinite(w)) return;

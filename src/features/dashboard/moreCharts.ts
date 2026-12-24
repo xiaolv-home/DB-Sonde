@@ -16,6 +16,7 @@ export interface MoreChartInput {
   theme: { muted: string; border: string; surface: string; text: string; accent: string };
   opts: Record<string, unknown> & { topN: number; showLegend?: boolean; percentDecimals?: number };
   animation?: boolean;
+  fontDelta?: number;
 }
 
 export interface RankingItem { rank: number; name: string; text: string; ratio: number; extra: string }

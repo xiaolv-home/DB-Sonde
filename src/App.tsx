@@ -1,3 +1,4 @@
+import SettingsButton from "./features/settings/SettingsButton";
 import { Boxes, CircleCheck, CircleX, Database, Info, LayoutDashboard, LineChart, Plus, Sparkles, TriangleAlert } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { useRetainedContent } from "./hooks/useRetainedContent";
@@ -57,6 +58,7 @@ function Toolbar() {
         </button>
         <SyntaxThemePicker />
         <ThemePicker />
+        <SettingsButton />
       </div>
     </header>
   );

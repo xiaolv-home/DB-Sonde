@@ -12,12 +12,13 @@ const m = loadSrc('table-regressions', {
 const writes = [];
 const first = m.saveScript('demo', async () => { writes.push(1); throw Error('disk'); }, 'busy');
 const second = m.saveScript('demo', async () => { writes.push(2); }, 'busy');
-await assert.rejects(m.renameScript('demo', async () => {}, 'busy'), /busy/);
+await assert.rejects(m.withScriptLock('demo', async () => {}, 'busy'), /busy/);
 await assert.rejects(first, /disk/);
 await m.flushScriptWrites();
 await second;
 assert.deepEqual(writes, [1, 2]);
-await m.renameScript('demo', async () => {
+await m.withScriptLock('demo', async () => {
+  await assert.rejects(m.withScriptLock('demo', async () => {}, 'busy'), /busy/);
   await assert.rejects(m.saveScript('demo', async () => {}, 'busy'), /busy/);
 }, 'busy');
 

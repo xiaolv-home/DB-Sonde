@@ -46,6 +46,36 @@ try {
   assert.equal(toasts[0].kind, 'error');
   assert(toasts[0].text.includes('删除'), `unexpected message: ${toasts[0].text}`);
 
+  const writes = [];
+  api.deleteConnection = async id => writes.push(['delete', id]);
+  api.disconnect = async id => writes.push(['disconnect', id]);
+  useApp.setState({dirtyTabs: {t4:true}});
+  await assert.rejects(useApp.getState().deleteConnection('alive'), /保存/);
+  await assert.rejects(useApp.getState().disconnect('alive'), /保存/);
+  useApp.setState({dirtyTabs:{}, tabs:[{...tabs[3],savingEdits:true}]});
+  await assert.rejects(useApp.getState().disconnect('alive'), /保存/);
+  useApp.setState({tabs:[tabs[3]], autocommit:{alive:false}});
+  await assert.rejects(useApp.getState().deleteConnection('alive'), /手动/);
+  assert.deepEqual(writes, []);
+  await useApp.getState().disconnect('alive');
+  assert.deepEqual(writes, [['disconnect','alive']], 'explicit rollback and disconnect remains available');
+
+  let release;
+  api.listConnections = () => new Promise(resolve => {release = resolve});
+  const old = useApp.getState().refreshConnections();
+  api.listConnections = async () => [{...alive,name:'current'}];
+  await useApp.getState().refreshConnections();
+  release([]);
+  await old;
+  assert.equal(useApp.getState().connections[0]?.name,'current');
+  assert.equal(useApp.getState().tabs[0]?.id,'t4', 'late refresh cannot close valid tabs');
+
+  const db = {connId:'alive',database:'db',schema:'',key:'db/p',label:'keep',kind:'procedure',childKeys:[]};
+  api.listTables = async () => [];
+  useApp.setState({tabs:[tabs[3],{...tabs[3],id:'p',kind:'routine',routineName:'keep',routineKind:'procedure'}]});
+  await useApp.getState().afterObjectDrop(db);
+  assert.deepEqual(useApp.getState().tabs.map(t=>t.id),['t4'],'dropping a procedure must not close a same-named table');
+
   console.log('stranded tabs: cleanup and missing-connection feedback passed');
 } finally {
   rmSync(dir, { recursive: true, force: true });

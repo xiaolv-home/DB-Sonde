@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { getStorageProblems, subscribeStorageProblems } from "../lib/jsonStorage";
 
 const labels: Record<string, string> = {
+  "sonde.preferences.v1": "应用设置",
   "ai.config": "AI 设置",
   "scheduler.conns.v1": "调度连接设置",
   "sonde.analysis.v1": "分析配置",
@@ -27,7 +28,8 @@ export default function StorageNotice() {
       {problems.map(issue => <div key={issue.key}>
         <strong>{labels[issue.key] ?? issue.key}</strong>
         <p>{issue.kind === "read"
-          ? "无法读取原有配置，已保留原始内容并暂停覆盖。请恢复有效配置后重新打开软件。"
+          ? issue.key === "sonde.preferences.v1" ? "已保留原始内容，可在设置中备份并修复。"
+          : "无法读取原有配置，已保留原始内容并暂停覆盖。请恢复有效配置后重新打开软件。"
           : "本次修改尚未保存。请检查可用空间和访问权限，然后重新执行刚才的保存操作。"}</p>
         <details><summary>存储位置</summary><code>{issue.key}</code></details>
       </div>)}

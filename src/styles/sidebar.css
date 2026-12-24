@@ -58,7 +58,7 @@
   font-variant-numeric: tabular-nums;
 }
 @container app-sidebar (max-width: 252px) {
-  .side-tab { flex-basis: auto; font-size: 12px; }
+  .side-tab { flex-basis: auto; font-size: var(--fs-12); }
   .side-tab .st-badge { display: none; }
   .sidebar:lang(en) .side-tab > svg { display: none; }
 }
@@ -99,7 +99,7 @@
 .side-empty {
   padding: 22px 16px;
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--fs-12-5);
   line-height: 1.5;
 }
 .side-empty.sm {
@@ -142,14 +142,14 @@
 .el-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .el-conn {
   flex: 0 0 auto;
-  font-size: 10.5px;
+  font-size: var(--fs-10-5);
   color: var(--text-3);
   max-width: 72px;
   overflow: hidden;
@@ -186,7 +186,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 6px 10px 4px 14px;
-  font-size: 11px;
+  font-size: var(--fs-11);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-3);
@@ -227,7 +227,7 @@
   border: 0;
   background: transparent;
   color: var(--text-2);
-  font-size: 11.5px;
+  font-size: var(--fs-11-5);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -267,7 +267,7 @@
 .sq-name {
   flex: 1;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-13);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -440,7 +440,7 @@
   background: var(--conn-tint);
 }
 .test-result {
-  font-size: 15px;
+  font-size: var(--fs-15);
   margin-right: auto;
   display: flex;
   align-items: center;

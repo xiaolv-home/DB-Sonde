@@ -1,6 +1,6 @@
 import type { ColumnMeta, DbKind, QueryResult } from "../types";
 import { isNumericType } from "./columnTypes";
-import { buildCountQuery, buildDataQuery, dateLiteral, quoteIdent, sqlLiteral, type DataQueryOptions } from "./sql";
+import { buildCountQuery, buildDataQuery, dateLiteral, likeColumn, quoteIdent, sqlLiteral, type DataQueryOptions } from "./sql";
 
 export const FILTER_OPERATORS = ["=", "<>", ">", ">=", "<", "<=", "LIKE", "IS NULL", "IS NOT NULL"] as const;
 export type ExportFilter = { column: ColumnMeta; op: (typeof FILTER_OPERATORS)[number]; value: string };
@@ -11,7 +11,7 @@ export function needsFilterValue(op: ExportFilter["op"]): boolean {
 
 export function exportWhere(kind: DbKind | undefined, current: string, filters: ExportFilter[]): string {
   const conditions = filters.map(({ column, op, value }) => {
-    const left = `${quoteIdent(kind, column.name)} ${op}`;
+    const left = `${op === "LIKE" ? likeColumn(kind, column.name) : quoteIdent(kind, column.name)} ${op}`;
     if (!needsFilterValue(op)) return left;
     // Keep decimal and integer digits exact, including values beyond JS's safe integer range.
     const raw = value.trim();
@@ -66,7 +66,11 @@ export async function exportTableData(opts: {
     orderBy: opts.orderBy, stableBy: opts.stableBy, limit: max + 1, offset: 0,
   });
   const counted = await opts.run(buildCountQuery(kind, database, schema, table, where), 1);
-  const count = Number(counted.rows?.[0]?.[0] ?? 0);
+  const rawCount = counted.rows[0]?.[0];
+  const count = Number(rawCount);
+  if (!/^\d+$/.test(String(rawCount)) || !Number.isFinite(count)) {
+    throw new Error("无法确认导出行数，请刷新后重试");
+  }
   if (count > max) return { kind: "tooMany", count };
   if (count === 0) return { kind: "empty" };
   const result = await opts.run(dataSql, max + 1);

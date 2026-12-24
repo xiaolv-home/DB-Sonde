@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertTriangle } from "lucide-react";
 import { api, type DropObjectKind } from "../lib/api";
+import { dropBlocked } from "../store/connectionActivity";
 import { useApp, type TreeNode } from "../store/appStore";
 
 /** 弹窗里怎么称呼它、删掉会发生什么 */
@@ -37,6 +38,10 @@ export default function DeleteObjectDialog({ node, onClose }: { node: TreeNode; 
   }, [onClose]);
   const remove = async () => {
     if (!sql || inFlight.current) return;
+    if (dropBlocked(useApp.getState(), node)) {
+      setError("请先等待相关任务结束，并保存或撤销这个对象的表格编辑。");
+      return;
+    }
     inFlight.current = true; setBusy(true); setError("");
     try {
       await api.dropObject({ ...request, confirmation: name });

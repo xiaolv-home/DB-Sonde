@@ -1,9 +1,9 @@
 // Serialize writes to one script. A failed save must not prevent retrying the next snapshot.
 const pending = new Map<string, Promise<void>>();
-const moving = new Set<string>();
+const locked = new Set<string>();
 
 export function saveScript(path: string, write: () => Promise<void>, busy: string) {
-  if (moving.has(path)) return Promise.reject(new Error(busy));
+  if (locked.has(path)) return Promise.reject(new Error(busy));
   const previous = pending.get(path) ?? Promise.resolve();
   const next = previous.then(write, write).finally(() => {
     if (pending.get(path) === next) pending.delete(path);
@@ -12,13 +12,14 @@ export function saveScript(path: string, write: () => Promise<void>, busy: strin
   return next;
 }
 
-export async function renameScript<T>(path: string, move: () => Promise<T>, busy: string) {
-  if (moving.has(path) || pending.has(path)) throw new Error(busy);
-  moving.add(path);
+// Renaming and deleting require an idle path and block new writes until complete.
+export async function withScriptLock<T>(path: string, action: () => Promise<T>, busy: string) {
+  if (locked.has(path) || pending.has(path)) throw new Error(busy);
+  locked.add(path);
   try {
-    return await move();
+    return await action();
   } finally {
-    moving.delete(path);
+    locked.delete(path);
   }
 }
 

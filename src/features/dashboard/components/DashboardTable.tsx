@@ -9,6 +9,7 @@ import { columnWindow } from "../columnWindow";
 import type { DashboardTableOptions } from "../domain";
 import { exportSheet } from "../export/sheet";
 import { maxOf, minOf } from "../../../lib/numbers";
+import { compareTableValues } from "../labelOrder";
 import { compareText } from "../../../lib/collate";
 
 
@@ -95,8 +96,8 @@ function DashboardTable({ columns, rows, options = NO_OPTIONS, onResize, onDrill
           const sr = ri < 0 ? Number.MAX_SAFE_INTEGER : ri;
           if (sl !== sr) return sl - sr;
         }
-        const cmp = compareText(lv, rv);
-        if (cmp) return dir === "desc" ? -cmp : cmp;
+        const cmp = compareTableValues(lv, rv, dir === "desc" ? "desc" : "asc");
+        if (cmp) return cmp;
       }
       return 0;
     });
@@ -127,11 +128,7 @@ function DashboardTable({ columns, rows, options = NO_OPTIONS, onResize, onDrill
             if (cmp) return cmp;
           }
         }
-        const av = a[key];
-        const bv = b[key];
-        const bothNum = typeof av === "number" || typeof bv === "number";
-        const cmp = bothNum ? num(av) - num(bv) : compareText(String(av ?? ""), String(bv ?? ""));
-        return dir === "desc" ? -cmp : cmp;
+        return compareTableValues(a[key], b[key], dir);
       });
 
     // 交互排序:对任意列扁平排序,忽略合并/小计,保留行/列总计
@@ -300,7 +297,7 @@ function DashboardTable({ columns, rows, options = NO_OPTIONS, onResize, onDrill
     "--dt-head-bg": options.headerBg || "var(--surface-2)",
     "--dt-head-text": options.headerText || "var(--text-2)",
     "--dt-head-align": options.headerAlign || "left",
-    "--dt-head-fs": `${options.headerFontSize ?? 12}px`,
+    "--dt-head-fs": options.headerFontSize == null ? "calc(var(--data-size) - 1px)" : `${options.headerFontSize}px`,
     "--dt-head-fw": `${options.headerFontWeight ?? 600}`,
     "--dt-head-h": `${spacing.headerHeight}px`,
     "--dt-pad": `${spacing.cellPadding}px`,

@@ -1,3 +1,4 @@
+import { prefersReducedMotion } from "../lib/motion";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 
 /** Keep the current surface intact for its short exit. No delayed mounting,
@@ -19,7 +20,7 @@ export function useDismissTransition<T extends HTMLElement = HTMLDivElement>(onD
     if (pending.current) return;
     pending.current = true;
     const node = ref.current;
-    if (!node?.animate || window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    if (!node?.animate || prefersReducedMotion()) {
       latest.current();
       return;
     }

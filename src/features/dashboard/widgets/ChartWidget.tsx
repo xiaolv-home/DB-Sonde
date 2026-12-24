@@ -1,3 +1,4 @@
+import { usePreferences } from "../../../store/preferences";
 import { PIE_LABEL, pieRadii } from "../pieGeometry";
 import { escapeHtml } from "../tooltipText";
 import { useCallback, useEffect, useRef } from "react";
@@ -40,6 +41,8 @@ export default function ChartWidget(props: Props) {
   const { widget, result, resolvedMetrics, secondaryMetrics, dimensionName, dimensionIndex, activeMeasure, onActiveMeasure, onDrill, drillDimensions, drillPath, onDrillDown, onDrillTo } = props;
   const { t } = useI18n();
   // 订阅主题:切换深浅色时强制重渲,让 getComputedStyle 读到新的 CSS 变量。
+  const fontDelta = usePreferences(s => s.dataSize - 13);
+  const reduceMotion = usePreferences(s => s.reduceMotion);
   const theme = useApp((state) => state.theme);
 
   // 导出 PNG:把本组件的 ECharts 实例导出函数注册到全局表,供画布头部按钮调用。
@@ -240,7 +243,7 @@ export default function ChartWidget(props: Props) {
         showSymbol: co.linePoints !== false,
         symbol: labels.length > 24 || co.linePoints === false ? "none" : "circle",
         symbolSize: 4,
-        label: showValues ? { show: true, position: (horizontal ? "right" : "top") as "right" | "top", color: muted, fontSize: 9, formatter: (p: { value: number }) => scaledText(numberValue(p.value), metric.decimals, "", yAxisIndex === 1 ? undefined : nf, grouping) } : undefined,
+        label: showValues ? { show: true, position: (horizontal ? "right" : "top") as "right" | "top", color: muted, fontSize: 9 + fontDelta, formatter: (p: { value: number }) => scaledText(numberValue(p.value), metric.decimals, "", yAxisIndex === 1 ? undefined : nf, grouping) } : undefined,
         itemStyle: isBar
           ? {
               borderRadius: (horizontal ? [0, 4, 4, 0] : [4, 4, 0, 0]) as [number, number, number, number],
@@ -322,8 +325,8 @@ export default function ChartWidget(props: Props) {
   const catAxis = {
     type: "category" as const, data: labels,
     name: ax.xTitle || undefined, nameLocation: "middle" as const, nameGap: 26,
-    nameTextStyle: { color: muted, fontSize: 10 },
-    axisLabel: { color: muted, hideOverlap: true, fontSize: 10 },
+    nameTextStyle: { color: muted, fontSize: 10 + fontDelta },
+    axisLabel: { color: muted, hideOverlap: true, fontSize: 10 + fontDelta },
     axisLine: { lineStyle: { color: border } }, axisTick: { show: false },
   };
   /* 数值轴:默认无网格线(用户当初要求去掉密集横线),但现在可以按需打开;
@@ -334,7 +337,7 @@ export default function ChartWidget(props: Props) {
     name: ax.yTitle || axisUnit(displayMetrics),
     ...(ax.yMin != null ? { min: ax.yMin } : {}),
     ...(ax.yMax != null ? { max: ax.yMax } : {}),
-    axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => formatNumber(v / scaleDiv, nf?.scale && nf.scale !== "none" ? 1 : 0, grouping) },
+    axisLabel: { color: muted, fontSize: 10 + fontDelta, formatter: (v: number) => formatNumber(v / scaleDiv, nf?.scale && nf.scale !== "none" ? 1 : 0, grouping) },
     axisLine: { show: false }, axisTick: { show: false },
     splitLine: { show: ax.splitLine === true, lineStyle: { color: border, type: "dashed" as const, opacity: .6 } },
   };
@@ -347,12 +350,12 @@ export default function ChartWidget(props: Props) {
       data: markLine.map((m) => ({
         yAxis: m.value,
         lineStyle: { color: m.color ?? "var(--amber, #ffb547)", type: "dashed" as const, width: 1.5 },
-        label: { show: !!m.label, formatter: m.label ?? "", color: muted, fontSize: 10, position: "insideEndTop" as const },
+        label: { show: !!m.label, formatter: m.label ?? "", color: muted, fontSize: 10 + fontDelta, position: "insideEndTop" as const },
       })),
     };
   }
   // 克制的动画:短时长 + 线性,不做"画线/长柱/转盘"那种夸张入场,更专业。
-  const anim = { animation: !props.staticRender, animationDuration: 220, animationDurationUpdate: 220, animationEasing: "linear" as const, animationEasingUpdate: "linear" as const };
+  const anim = { animation: !props.staticRender && !reduceMotion, animationDuration: 220, animationDurationUpdate: 220, animationEasing: "linear" as const, animationEasingUpdate: "linear" as const };
   /* 漏斗:默认按数值从大到小;转化步骤(浏览→加购→下单)要按分类原顺序排,在样式里切。
      每层标上占第一层的百分比 —— 漏斗要看的就是这个。 */
   const fo = widget.options.funnel ?? {};
@@ -370,6 +373,7 @@ export default function ChartWidget(props: Props) {
     ...anim,
     color: palette,
     tooltip: {
+      textStyle: { fontSize: 14 + fontDelta },
       trigger: "item",
       formatter: (p: TipParam) => `${p.marker ?? ""} ${escapeHtml(String(p.name ?? ""))}: <b>${escapeHtml(metricValue(activePieMetric, numberValue(p.value), nf))}</b> <span style="opacity:.6">占第一层 ${funnelRate(numberValue(p.value))}</span>`,
     },
@@ -381,7 +385,7 @@ export default function ChartWidget(props: Props) {
       left: "4%", right: "4%", top: 6, bottom: 6, width: "92%",
       minSize: "8%", maxSize: "100%", gap: 2,
       label: {
-        show: true, position: "inside", color: "#fff", fontSize: 12, overflow: "truncate",
+        show: true, position: "inside", color: "#fff", fontSize: 12 + fontDelta, overflow: "truncate",
         textShadowColor: "rgba(0,0,0,.35)", textShadowBlur: 3,
         formatter: (p: { name: string; value: number }) => {
           const v = scaledText(numberValue(p.value), activePieMetric.decimals, "", nf, grouping);
@@ -397,12 +401,12 @@ export default function ChartWidget(props: Props) {
     ? {
         ...anim,
         color: palette,
-        tooltip: { trigger: "item", formatter: pieTooltipFormatter },
-        legend: manySlices ? { data: pieLegendData, show: widget.options.showLegend, type: "scroll" as const, orient: "vertical" as const, right: 0, top: 8, bottom: 8, width: "28%", textStyle: { color: muted, width: 100, overflow: "truncate" }, pageTextStyle: { color: muted } } : co.pieLegendPosition === "left"
-          ? { data: pieLegendData, show: widget.options.showLegend, left: 0, top: "middle", orient: "vertical" as const, textStyle: { color: muted } }
+        tooltip: { textStyle: { fontSize: 14 + fontDelta }, trigger: "item", formatter: pieTooltipFormatter },
+        legend: manySlices ? { data: pieLegendData, show: widget.options.showLegend, type: "scroll" as const, orient: "vertical" as const, right: 0, top: 8, bottom: 8, width: "28%", textStyle: { fontSize: 12 + fontDelta, color: muted, width: 100, overflow: "truncate" }, pageTextStyle: { color: muted } } : co.pieLegendPosition === "left"
+          ? { data: pieLegendData, show: widget.options.showLegend, left: 0, top: "middle", orient: "vertical" as const, textStyle: { fontSize: 12 + fontDelta, color: muted } }
           : co.pieLegendPosition === "right"
-            ? { data: pieLegendData, show: widget.options.showLegend, right: 0, top: "middle", orient: "vertical" as const, textStyle: { color: muted } }
-            : { data: pieLegendData, show: widget.options.showLegend, bottom: 0, textStyle: { color: muted } },
+            ? { data: pieLegendData, show: widget.options.showLegend, right: 0, top: "middle", orient: "vertical" as const, textStyle: { fontSize: 12 + fontDelta, color: muted } }
+            : { data: pieLegendData, show: widget.options.showLegend, bottom: 0, textStyle: { fontSize: 12 + fontDelta, color: muted } },
         series: [{
           name: metricLabel(activePieMetric),
           type: "pie",
@@ -410,7 +414,7 @@ export default function ChartWidget(props: Props) {
           center: manySlices ? ["36%", "50%"] : co.pieLegendPosition === "left" ? ["62%", "50%"] : co.pieLegendPosition === "right" ? ["40%", "50%"] : ["50%", "44%"],
           avoidLabelOverlap: true,
           percentPrecision: widget.options.percentDecimals ?? 1,
-          label: { show: showPieLabels, color: muted, formatter: "{b}\n{d}%", ...PIE_LABEL.label },
+          label: { show: showPieLabels, fontSize: 12 + fontDelta, color: muted, formatter: "{b}\n{d}%", ...PIE_LABEL.label },
           labelLine: PIE_LABEL.labelLine,
           labelLayout: PIE_LABEL.labelLayout,
           itemStyle: { borderColor: surface, borderWidth: 3, borderRadius: 4 },
@@ -421,6 +425,7 @@ export default function ChartWidget(props: Props) {
         ...anim,
         color: palette,
         tooltip: {
+          textStyle: { fontSize: 14 + fontDelta },
           // 趋势图默认一次看同一 x 的所有系列;改成 item 就只看当前那根。
           trigger: co.tooltip?.mode === "item" ? "item" : "axis",
           formatter: tooltipFormatter,
@@ -432,12 +437,12 @@ export default function ChartWidget(props: Props) {
             label: { show: false },
           },
         },
-        legend: series.length > 1 && widget.options.showLegend ? { show: true, top: 0, right: 8, textStyle: { color: muted }, itemWidth: 10, itemHeight: 6 } : undefined,
+        legend: series.length > 1 && widget.options.showLegend ? { show: true, top: 0, right: 8, textStyle: { fontSize: 12 + fontDelta, color: muted }, itemWidth: 10, itemHeight: 6 } : undefined,
         grid: { left: 12, right: 16, top: series.length > 1 ? 34 : 18, bottom: (co.dataZoom || labels.length > 24) ? 34 : 8, containLabel: true },
         xAxis: horizontal ? valAxis : catAxis,
         yAxis: horizontal ? { ...catAxis, inverse: true } : dualAxis ? [valAxis, {
           ...valAxis, name: axisUnit(displaySecondary), min: undefined, max: undefined, position: "right",
-          axisLabel: { color: muted, fontSize: 10, formatter: (v: number) => formatNumber(v, displaySecondary[0]?.decimals ?? 0, grouping) },
+          axisLabel: { color: muted, fontSize: 10 + fontDelta, formatter: (v: number) => formatNumber(v, displaySecondary[0]?.decimals ?? 0, grouping) },
           splitLine: { show: false },
         }] : valAxis,
         dataZoom: (co.dataZoom || labels.length > 24) ? [{ type: "slider" as const, start: 0, end: labels.length > 24 ? Math.max(18, Math.round((24 / labels.length) * 100)) : 100, height: 12, bottom: 4, borderColor: "transparent", fillerColor: "rgba(132,145,255,.18)", backgroundColor: "rgba(255,255,255,.03)", showDetail: false, ...(horizontal ? { yAxisIndex: 0, width: 10, right: 2 } : { xAxisIndex: 0 }) }] : undefined,

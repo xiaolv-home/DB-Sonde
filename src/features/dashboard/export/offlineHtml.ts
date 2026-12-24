@@ -1,5 +1,5 @@
 import { api } from "../../../lib/api";
-import { bakeDashboard } from "./bake";
+import { bakeDashboard, type ExportView } from "./bake";
 import { buildDashboardHtml } from "./htmlExport";
 import { download } from "../transfer";
 import type { DashboardDocument } from "../domain";
@@ -16,7 +16,7 @@ export interface HtmlExportResult {
   /** 生成的网页有多大(MB,一位小数)—— 数据是烘进去的,用户会关心。 */
   mb: string;
   /** 顺带存进工作区了没。存不进不算失败,下载已经成了。 */
-  savedToFiles: boolean;
+  workspaceFile?: string;
   /** 烘数据时发现的问题,原样交给调用方决定提示几条。 */
   warnings: string[];
 }
@@ -29,22 +29,22 @@ export async function downloadOfflineHtml(
   doc: DashboardDocument,
   metrics: Metric[],
   translateError: Parameters<typeof bakeDashboard>[2],
+  view?: ExportView,
 ): Promise<HtmlExportResult> {
-  const { baked, warnings } = await bakeDashboard(doc, metrics, translateError);
+  const { baked, warnings } = await bakeDashboard(doc, metrics, translateError, view);
   const html = await buildDashboardHtml(baked);
-  download(`${doc.title || "dashboard"}.html`, new Blob([html], { type: "text/html;charset=utf-8" }));
+  const file = new Blob([html], { type: "text/html;charset=utf-8" });
+  download(`${doc.title || "dashboard"}.html`, file);
 
   // 同时存进工作区,这样「文件」面板里能看到它,点一下就能导回来继续编辑。
-  const safeName = (doc.title || "dashboard").replace(/[\\/:*?"<>|]/g, "_");
-  let savedToFiles = false;
+  let workspaceFile: string | undefined;
   try {
-    const dir = await api.pyWorkspaceDir();
-    if (dir) {
-      await api.pyWriteFile(`${dir}/${safeName}.html`, html);
-      savedToFiles = true;
-    }
-  } catch { /* 存工作区失败不影响下载 */ }
+    workspaceFile = await api.saveHtmlCopy(doc.title || "dashboard", html);
+    if (workspaceFile) window.dispatchEvent(new Event("sonde:workspace-html"));
+  } catch (error) {
+    warnings.push("已发起下载，但未能在「文件」中保存副本。" + String(error));
+  }
 
-  return { mb: (html.length / 1_048_576).toFixed(1), savedToFiles, warnings };
+  return { mb: (file.size / 1_048_576).toFixed(1), workspaceFile, warnings };
 }
 

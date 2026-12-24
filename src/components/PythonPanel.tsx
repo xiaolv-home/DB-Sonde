@@ -1,8 +1,10 @@
+import { EditorView } from "@codemirror/view";
+import { usePreferenceFields } from "../hooks/usePreferenceFields";
 import { usePaneCollapse } from "../hooks/usePaneCollapse";
 import { saveScript } from "../lib/scriptWrites";
 import { useI18n } from "../hooks/useI18n";
 import { useUnsavedChanges } from "../hooks/useUnsavedChanges";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { editorKit } from "./editorKit";
 import { missingModule, pipNameFor } from "../lib/pyMissingModule";
@@ -24,13 +26,17 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { editorTheme, highlight } from "./codeEditorTheme";
-import { api, type PyStatus } from "../lib/api";
+import { api } from "../lib/api";
+import { createPythonTask } from "../lib/pythonTask";
+import { createPythonRuntime } from "../lib/pythonRuntime";
 import { useBatchedLines } from "../hooks/useBatchedLines";
 import { inTauri } from "../lib/mockBackend";
 import { useAi } from "../features/ai/aiStore";
 import PyPackages from "./PyPackages";
 import { useApp, type PythonTab } from "../store/appStore";
 import { useDrag } from "../hooks/useDrag";
+
+const runtime = createPythonRuntime(api);
 
 type OutKind = "out" | "err" | "exit" | "sys" | "img";
 interface OutLine {
@@ -107,8 +113,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
   useUnsavedChanges(tab.id, dirty);
   const running = !!tab.running;
   const setRunning = useCallback((active: boolean) => useApp.getState().setTabTask(tab.id, active), [tab.id]);
-  const [status, setStatus] = useState<PyStatus | null>(null);
-  const [installing, setInstalling] = useState(false);
+  const { status, installing, error: runtimeError } = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot);
   /* 输出攒一批再刷 —— 逐行 setState 会把整个数组复制一遍再重绘一次,
      打印五万行就是五万次全量复制加五万次渲染。攒批不丢行,见 useBatchedLines。 */
   const { lines: out, push: pushOut, flush: flushOut, reset: resetOut } = useBatchedLines<OutLine>();
@@ -123,12 +128,21 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
     start: () => useApp.getState().pyOutputHeight,
     move: (startHeight, delta) => useApp.getState().setPyOutputHeight(startHeight - delta),
   });
-  const runIdRef = useRef("");
-  const unlistenRef = useRef<null | (() => void)>(null);
-  const startRef = useRef(0);
+  const [task] = useState(() => createPythonTask(api.pythonStop));
   const outRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef("");
   contentRef.current = content;
+
+  const { pySize, pyWrap, pyIndent, pyLineNumbers, pyFolding, pySuggestions, pyFollow } = usePreferenceFields(
+    "pySize", "pyWrap", "pyIndent", "pyLineNumbers", "pyFolding", "pySuggestions", "pyFollow",
+  );
+  const editor = useRef<EditorView | null>(null);
+  useEffect(() => { editor.current?.requestMeasure(); }, [pySize]);
+  const basicSetup = useMemo(() => ({
+    lineNumbers: pyLineNumbers, foldGutter: pyFolding, tabSize: pyIndent,
+    highlightActiveLine: true, highlightActiveLineGutter: pyLineNumbers, bracketMatching: true,
+    closeBrackets: true, indentOnInput: true, autocompletion: false, searchKeymap: false,
+  }), [pyLineNumbers, pyFolding, pyIndent]);
 
   const extensions = useMemo(() => {
     const pySource = async (ctx: CompletionContext): Promise<CompletionResult | null> => {
@@ -155,10 +169,11 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
       python(),
       editorTheme,
       syntaxHighlighting(highlight),
-      autocompletion({ override: [pySource], activateOnTyping: true, icons: true }),
+      autocompletion({ override: [pySource], activateOnTyping: pySuggestions, icons: true }),
+      pyWrap ? EditorView.lineWrapping : [],
       editorKit(),
     ];
-  }, []);
+  }, [pySuggestions, pyWrap]);
 
   useEffect(() => {
     // Renaming updates the path of the same tab. Its editor buffer stays authoritative.
@@ -174,51 +189,12 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
     };
   }, [tab.path, loaded, retry]);
 
-  useEffect(() => {
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let alive = true;
-    const tick = async () => {
-      const s = await api.pythonEnsure();
-      if (!alive) return;
-      setStatus(s);
-      // 下载/解压期间持续轮询,进度条才会动
-      if (s.extracting || s.progress > 0) timer = setTimeout(tick, 800);
-    };
-    void tick();
-    return () => {
-      alive = false;
-      if (timer) clearTimeout(timer);
-    };
-  }, []);
-
-  useEffect(() => () => unlistenRef.current?.(), []);
+  useEffect(() => task.dispose, [task]);
 
   useEffect(() => {
     const el = outRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [out]);
-
-  /** 用户点「一键安装」才下载 —— 180MB 不该在进面板时偷偷开始。 */
-  const install = useCallback(async () => {
-    setInstalling(true);
-    try {
-      setStatus(await api.pythonInstall());
-      const poll = setInterval(async () => {
-        const s = await api.pythonInstall();
-        setStatus(s);
-        /* 以前用「progress 为 0」判断结束 —— 可下载刚开始、还没收到第一块数据时也是 0,
-           于是轮询提前停了,界面不再显示进度。现在只认「装好了」或「出错了」。 */
-        if (s.installed || s.error) {
-          clearInterval(poll);
-          setInstalling(false);
-        }
-      }, 800);
-    } catch (e) {
-      setInstalling(false);
-      pushOut({ kind: "err", text: `安装失败:${String(e)}` });
-      flushOut();
-    }
-  }, [pushOut, flushOut]);
+    if (el && pyFollow) el.scrollTop = el.scrollHeight;
+  }, [out, pyFollow]);
 
   const writeBuffer = useCallback(async () => {
     if (!loaded) throw new Error(t("python.unreadable"));
@@ -242,68 +218,37 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
     }
   }, [writeBuffer, pushOut, flushOut]);
 
-  const run = useCallback(async () => {
-    if (running || !loaded) return;
-    setRunning(true);
-    try {
-      await writeBuffer();
-    } catch (e) {
-      setRunning(false);
-      resetOut([{ kind: "err", text: `保存失败:${String(e)}` }]);
-      return;
-    }
-    const runId = crypto.randomUUID();
-    runIdRef.current = runId;
-    startRef.current = Date.now();
-    resetOut([{ kind: "sys", text: `▶ 运行 ${tab.title}.py` }]);
-    try {
-      if (inTauri) {
-        const { listen } = await import("@tauri-apps/api/event");
-        unlistenRef.current?.();
-        unlistenRef.current = await listen<{ runId: string; kind: string; text?: string; lines?: string[]; code?: number }>(
-          "python://event",
-          (e) => {
-            const p = e.payload;
-            if (p.runId !== runIdRef.current) return;
-            if (p.kind === "exit") {
-              const secs = ((Date.now() - startRef.current) / 1000).toFixed(2);
-              const ok = (p.code ?? 0) === 0;
-              pushOut({ kind: "exit", text: `— ${ok ? "完成" : `退出码 ${p.code}`} · 用时 ${secs}s` });
-              flushOut();   // 收尾那条立刻显示,别等下一次攒批
-              setRunning(false);
-              unlistenRef.current?.();
-              unlistenRef.current = null;
-            } else {
-              const items = p.lines ?? (p.text !== undefined ? [p.text] : []);
-              for (const raw of items) {
-                const m = raw.match(IMG_RE);
-                if (m) pushOut({ kind: "img", text: m[1] });
-                else pushOut({ kind: p.kind as OutKind, text: raw });
-              }
-            }
-          },
-        );
-      }
-      await api.pythonRun(runId, tab.path);
-    } catch (e) {
-      pushOut({ kind: "err", text: String(e) });
-      flushOut();
-      setRunning(false);
-    }
-  }, [running, loaded, setRunning, writeBuffer, tab.path, tab.title, pushOut, flushOut, resetOut]);
-
-  const stop = useCallback(async () => {
-    if (!runIdRef.current) return;
-    /* 停不掉要说出来。原来是裸 await:失败了一声不吭,而 running 还是 true ——
-       「停止」按钮和「运行」按钮双双点不动,只能关掉这个标签页。 */
-    try {
-      await api.pythonStop(runIdRef.current);
-    } catch (e) {
-      pushOut({ kind: "err", text: `停止失败:${String(e)}。进程可能还在跑,可以关掉标签页或在系统里结束它。` });
-      flushOut();
-      setRunning(false);
-    }
-  }, [pushOut, flushOut, setRunning]);
+  const run = () => {
+    if (running || !loaded || !status?.installed) return;
+    let started = 0;
+    void task.start({
+      busy: setRunning,
+      prepare: writeBuffer,
+      launch: id => {
+        started = Date.now();
+        resetOut([{ kind: "sys", text: "▶ 运行 " + tab.title + ".py" }]);
+        return api.pythonRun(id, tab.path);
+      },
+      cancelled: () => resetOut([{ kind: "sys", text: "已取消，脚本未启动" }]),
+      error: error => {
+        pushOut({ kind: "err", text: String(error) });
+        flushOut();
+      },
+      event: p => {
+        if (p.kind === "exit") {
+          const secs = ((Date.now() - started) / 1000).toFixed(2);
+          const label = p.code === 0 ? "完成" : "退出码 " + (p.code ?? "未知");
+          pushOut({ kind: "exit", text: "— " + label + " · 用时 " + secs + "s" });
+          flushOut();
+          return;
+        }
+        for (const raw of p.lines ?? (p.text !== undefined ? [p.text] : [])) {
+          const image = raw.match(IMG_RE);
+          pushOut(image ? { kind: "img", text: image[1] } : { kind: p.kind as OutKind, text: raw });
+        }
+      },
+    });
+  };
 
   const lint = useCallback(async () => {
     try {
@@ -357,7 +302,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
   return (
     <div className="py-panel" onKeyDown={onKeyDown}>
       <div className="py-toolbar">
-        <button className="btn sm primary" onClick={running ? stop : run} disabled={notReady && !running}>
+        <button className="btn sm primary" onClick={running ? task.stop : run} disabled={notReady && !running}>
           {running ? <Square size={13} /> : <Play size={13} />} {running ? "停止" : "运行"}
           {!running && <kbd className="run-kbd">⌘⏎</kbd>}
         </button>
@@ -401,12 +346,17 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
         )}
       </div>
 
-      {status?.extracting && (
+      {runtimeError && (
+        <div className="py-banner err">无法获取 Python 环境状态：{runtimeError}
+          <button className="py-install" onClick={() => void runtime.retry()}>重新检查</button>
+        </div>
+      )}
+      {!runtimeError && status?.extracting && (
         <div className="py-banner">
           <PackageOpen size={15} /> 首次使用,正在解压内置 Python 环境(pandas / numpy / polars / matplotlib 等)。稍等片刻,之后就一直可用。
         </div>
       )}
-      {status && !status.installed && !status.extracting && !status.bundled && inTauri && (
+      {!runtimeError && status && !status.installed && !status.extracting && !status.bundled && inTauri && (
         <div className="py-banner">
           {installing ? (
             <>
@@ -417,7 +367,7 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
             <>
               <PackageOpen size={15} /> Python 环境未安装。约 180MB,含 pandas / numpy / polars / matplotlib 等,装一次以后一直可用。
               {status.downloadable ? (
-                <button className="py-install" onClick={() => void install()}>一键安装</button>
+                <button className="py-install" onClick={() => void runtime.install()}>一键安装</button>
               ) : (
                 <span className="py-hint">
                   这个平台没有预建运行时,请用 <code>scripts/bundle-python.sh</code> 自行构建。
@@ -427,8 +377,10 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
           )}
         </div>
       )}
-      {status?.error && !status.extracting && inTauri && (
-        <div className="py-banner err">{status.error}</div>
+      {!runtimeError && status?.error && !status.extracting && !installing && inTauri && (
+        <div className="py-banner err">{status.error}
+          {status.bundled && <button className="py-install" onClick={() => void runtime.install()}>重新解压</button>}
+        </div>
       )}
 
       <div className="py-editor">
@@ -448,18 +400,8 @@ export default function PythonPanel({ tab }: { tab: PythonTab }) {
                 setContent(v);
                 setDirty(true);
               }}
-              basicSetup={{
-                lineNumbers: true,
-                foldGutter: true,
-                highlightActiveLine: true,
-                highlightActiveLineGutter: true,
-                bracketMatching: true,
-                closeBrackets: true,
-                indentOnInput: true,
-                autocompletion: false,
-                // 用我们自己的查找 / 替换条(editorSearch),不要 CodeMirror 自带的英文面板
-                searchKeymap: false,
-              }}
+              onCreateEditor={view => { editor.current = view; }}
+              basicSetup={basicSetup}
             />
           </div>
         ) : (
